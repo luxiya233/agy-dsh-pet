@@ -920,7 +920,7 @@ class AgyDshPetServer {
     return {
       ok: true,
       pluginId: PLUGIN_ID,
-      version: '1.2.2',
+      version: '1.2.3',
       port: this.port,
       desktop: {
         mode: 'embedded',

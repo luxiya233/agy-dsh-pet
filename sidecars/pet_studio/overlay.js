@@ -832,6 +832,13 @@
         this.mode = opts.mode || 'casual';
         this.onAnimComplete = typeof opts.onComplete === 'function' ? opts.onComplete : null;
 
+        // Paint frame 0 immediately so character swap is visible on the exact same tick
+        try {
+          this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+          this.ctx.drawImage(img, 0, 0, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
+          this.lastDrawSig = `${this.pack?.id || ''}|${anim.id}|0|0`;
+        } catch {}
+
         if (this.pet.soundEnabled && anim.audio && !this.sleeping) {
           const audioUrl = `${SERVER_URL}/assets/pet/${encodeURIComponent(this.pack.id)}/${anim.audio.split('/').map(encodeURIComponent).join('/')}`;
           try {
@@ -860,21 +867,21 @@
       this.nextActionAt = Date.now() + Math.round(sec * (0.65 + Math.random() * 0.75));
     }
 
-    returnToIdle() {
+    async returnToIdle() {
       this.roaming = false;
       if (this.sleeping) {
         const loopId = this.pack?.pools?.sleep?.loop;
-        if (loopId) void this.playAnim(loopId, { loop: true, mode: 'sleep-loop' });
-        return;
+        if (loopId) return this.playAnim(loopId, { loop: true, mode: 'sleep-loop' });
+        return false;
       }
       const activeWork = this.pet.workStatusEnabled && telemetry?.workStatus;
       if (activeWork === 'waiting' || activeWork === 'thinking' || activeWork === 'working') {
-        this.enterWorkPose(activeWork, telemetry, false);
-        return;
+        return this.enterWorkPose(activeWork, telemetry, false);
       }
       this.scheduleNextAction();
       const idleId = pick(this.pack?.pools?.idle) || this.pack?.animations?.[0]?.id;
-      if (idleId) void this.playAnim(idleId, { loop: true, mode: 'idle' });
+      if (idleId) return this.playAnim(idleId, { loop: true, mode: 'idle' });
+      return false;
     }
 
     startRoam() {
@@ -995,64 +1002,69 @@
       this.showBubble(lines.join('\n') || `5h 剩余：${rem}%`, { title: '💰 模型剩余额度', kind: 'normal', durationMs: 9000 });
     }
 
-    enterWorkPose(st, tel, showNotice = true) {
-      if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging) return;
+    async enterWorkPose(st, tel, showNotice = true) {
+      if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging) return false;
       const wm = this.pack.pools?.work || {};
       if (st === 'waiting') {
         this.roaming = false;
         const aid = wm.waiting || pick(this.pack.pools?.clicks);
-        if (aid) void this.playAnim(aid, { loop: true, mode: 'work' });
+        const ok = aid ? await this.playAnim(aid, { loop: true, mode: 'work' }) : false;
         if (showNotice) {
           this.showBubble(`【${(tel && tel.waitingProject) || '当前项目'}】\n请求主人确认啦！`, {
             title: '⚠️ 等待确认', kind: 'waiting', durationMs: 9000
           });
         }
+        return ok;
       } else if (st === 'thinking' || st === 'working') {
         this.roaming = false;
         const candidates = [wm.thinking, wm.working, wm.organizing, this.pack.byId?.['吃Token']?.id, this.pack.byId?.['写代码']?.id].filter(Boolean);
         const unique = [...new Set(candidates)];
         const pool = unique.length > 1 && this.currentAnim ? unique.filter((id) => id !== this.currentAnim.id) : unique;
         const aid = pick(pool) || unique[0];
-        if (aid) {
-          void this.playAnim(aid, {
-            loop: false,
-            mode: 'work',
-            onComplete: () => {
-              const cur = telemetry?.workStatus;
-              if (!this.sleeping && !this.dragging && this.pet.workStatusEnabled && (cur === 'thinking' || cur === 'working')) {
-                this.enterWorkPose(cur, telemetry, false);
-              } else {
-                this.returnToIdle();
+        const ok = aid
+          ? await this.playAnim(aid, {
+              loop: false,
+              mode: 'work',
+              onComplete: () => {
+                const cur = telemetry?.workStatus;
+                if (!this.sleeping && !this.dragging && this.pet.workStatusEnabled && (cur === 'thinking' || cur === 'working')) {
+                  void this.enterWorkPose(cur, telemetry, false);
+                } else {
+                  void this.returnToIdle();
+                }
               }
-            }
-          });
-        }
+            })
+          : false;
         if (showNotice) {
           this.showBubble(tel && tel.activeTitle ? `干活中：${tel.activeTitle}` : '正在努力思考干活中…', {
             title: '⚡ 工作中', kind: 'work', durationMs: 7000
           });
         }
+        return ok;
       } else if (st === 'done') {
         this.roaming = false;
-        if (wm.done) void this.playAnim(wm.done, { loop: false, mode: 'work', onComplete: () => this.returnToIdle() });
-        else this.returnToIdle();
+        const ok = wm.done
+          ? await this.playAnim(wm.done, { loop: false, mode: 'work', onComplete: () => void this.returnToIdle() })
+          : await this.returnToIdle();
         if (showNotice) {
           this.showBubble(tel && tel.activeTitle ? `「${tel.activeTitle}」搞定啦！` : '本轮任务处理完啦！', {
             title: '✨ 完成啦', kind: 'work', durationMs: 7000
           });
         }
+        return ok;
       } else if (st === 'idle' && this.mode === 'work') {
-        this.returnToIdle();
+        return this.returnToIdle();
       }
+      return false;
     }
 
     handleWorkStatus(tel, force = false) {
-      if (!tel || !this.pack || !this.pet.workStatusEnabled || this.sleeping) return;
+      if (!tel || !this.pack || !this.pet.workStatusEnabled || this.sleeping) return Promise.resolve(false);
       const st = tel.workStatus || 'idle';
-      if (!force && st === this.lastWorkStatus && (st === 'idle' || this.mode === 'work')) return;
+      if (!force && st === this.lastWorkStatus && (st === 'idle' || this.mode === 'work')) return Promise.resolve(false);
       this.lastWorkStatus = st;
-      if (this.dragging) return;
-      this.enterWorkPose(st, tel, true);
+      if (this.dragging) return Promise.resolve(false);
+      return this.enterWorkPose(st, tel, true);
     }
 
     async loadPack(packId, isSwitch = false) {
@@ -1061,24 +1073,30 @@
       this.roaming = false;
       this.stopAudio();
       if (isSwitch) {
-        this.showBubble(`正在切换为「${this.pet.name}」…`, { title: '🎭 换装中', kind: 'normal', durationMs: 4000 });
+        this.showBubble(`正在拉取「${this.pet.name}」素材…`, { title: '🎭 换装中', kind: 'normal', durationMs: 12000 });
       }
       try {
         const p = await fetchPack(packId);
         if (!alive || switchSeq !== this.playSeq) return;
-        this.loadingAnim = false;
         this.pack = p;
         this.lastDrawSig = '';
         this.lastWorkStatus = 'idle';
+
         const curWork = telemetry && telemetry.workStatus;
+        let rendered = false;
         if (this.pet.workStatusEnabled && curWork && curWork !== 'idle') {
-          this.handleWorkStatus(telemetry, true);
+          rendered = await this.handleWorkStatus(telemetry, true);
         } else {
-          this.returnToIdle();
-          this.showBubble(
-            isSwitch ? `换装完成！现在是 ${this.pet.name} 啦~` : `你好呀，我是 ${this.pet.name}！`,
-            { title: isSwitch ? '✨ 切换成功' : '🐾 上线啦', kind: 'normal', durationMs: 4500 }
-          );
+          rendered = await this.returnToIdle();
+        }
+        if (!alive || !rendered) return;
+
+        if (isSwitch) {
+          this.squish(200);
+          spawnParticles(this.x + this.spriteW / 2, this.y + this.spriteH * 0.35, 5);
+          this.showBubble(`换装完成！现在是 ${this.pet.name} 啦~`, { title: '✨ 切换成功', kind: 'normal', durationMs: 4500 });
+        } else if (!this.pet.workStatusEnabled || !curWork || curWork === 'idle') {
+          this.showBubble(`你好呀，我是 ${this.pet.name}！`, { title: '🐾 上线啦', kind: 'normal', durationMs: 5000 });
         }
       } catch {
         if (switchSeq === this.playSeq) {
@@ -1223,7 +1241,7 @@
           }
         }
         const needFlip = this.facing !== (anim.facing || 'left') && this.mode === 'move';
-        const drawSig = `${anim.id}|${this.frameIndex}|${needFlip ? 1 : 0}`;
+        const drawSig = `${this.pack?.id || ''}|${anim.id}|${this.frameIndex}|${needFlip ? 1 : 0}`;
         if (drawSig !== this.lastDrawSig && this.currentAnim === anim) {
           this.lastDrawSig = drawSig;
           const r = Math.floor(this.frameIndex / anim.columns);
