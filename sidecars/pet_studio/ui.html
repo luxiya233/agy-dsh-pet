@@ -1,0 +1,842 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AGY 灵动桌宠控制台</title>
+  <!--__BOOT__-->
+  <style>
+    :root {
+      --bg: #0f1220;
+      --card: #171b2e;
+      --card2: #1e243d;
+      --border: rgba(167, 139, 250, 0.22);
+      --text: #eef1ff;
+      --muted: #98a2c8;
+      --accent: #8b5cf6;
+      --accent2: #ec4899;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .app {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .header {
+      background: linear-gradient(135deg, rgba(139,92,246,0.22), rgba(236,72,153,0.14));
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-title {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .pill-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      color: var(--text);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card2);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { background: rgba(139,92,246,0.28); border-color: var(--accent); }
+    .btn.primary {
+      background: linear-gradient(135deg, var(--accent), #6366f1);
+      border-color: transparent;
+      color: #fff;
+    }
+    .btn.primary:hover { filter: brightness(1.1); }
+    .btn.danger {
+      background: rgba(239,68,68,0.16);
+      border-color: rgba(239,68,68,0.4);
+      color: #fca5a5;
+    }
+    .btn.sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      background: var(--card);
+      padding: 5px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+    .tab {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 6px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: linear-gradient(135deg, rgba(139,92,246,0.38), rgba(236,72,153,0.25));
+      color: #fff;
+    }
+    .panel { display: none; flex-direction: column; gap: 10px; }
+    .panel.active { display: flex; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title { font-weight: 800; font-size: 13.5px; }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .grid2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field label { font-size: 11.5px; color: var(--muted); }
+    input[type="text"], input[type="datetime-local"], select {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+    }
+    input[type="text"]:focus, select:focus { border-color: var(--accent); }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .chip.on {
+      background: rgba(139,92,246,0.28);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .action-group {
+      border-top: 1px solid rgba(255,255,255,0.06);
+      padding-top: 8px;
+    }
+    .action-group-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #c4b5fd;
+      margin-bottom: 6px;
+    }
+    .action-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .action-btn {
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(255,255,255,0.1);
+      background: var(--card2);
+      color: var(--text);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .action-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .todo-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--card2);
+      border: 1px solid rgba(255,255,255,0.06);
+    }
+    .todo-item.done .todo-txt { text-decoration: line-through; opacity: 0.5; }
+    .toast {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      background: #1e1b4b;
+      border: 1px solid var(--accent);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+      z-index: 99;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="header-top">
+        <div class="brand">
+          <div style="font-size:24px;">🐾</div>
+          <div>
+            <div class="brand-title">AGY 灵动桌宠控制台</div>
+            <div class="brand-sub">内置于 Antigravity 窗口（零托盘、零独立进程）· 9 位模型娘</div>
+          </div>
+        </div>
+        <div class="pill-row">
+          <button class="btn primary sm" id="btn-desktop-toggle">挂载桌宠</button>
+          <button class="btn sm" id="btn-visible-toggle">显示/隐藏</button>
+          <button class="btn danger sm" id="btn-desktop-stop">卸载浮层</button>
+        </div>
+      </div>
+
+      <div class="pill-row">
+        <span class="badge"><span class="dot" id="dot-desktop"></span><span id="txt-desktop">检测中</span></span>
+        <span class="badge"><span class="dot" id="dot-ls"></span><span id="txt-ls">Antigravity 遥测</span></span>
+        <span class="badge" id="txt-quota">💰 额度同步中</span>
+      </div>
+
+      <div class="pill-row">
+        <button class="btn sm" data-cmd="whisper">💬 碎碎念</button>
+        <button class="btn sm" data-cmd="check-balance">💰 查额度</button>
+        <button class="btn sm" data-cmd="check-weather">🌤️ 查天气</button>
+        <button class="btn sm" data-cmd="sleep">🌙 去睡觉</button>
+        <button class="btn sm" data-cmd="wake">☀️ 叫醒</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="pets">🐾 我的桌宠</button>
+      <button class="tab" data-tab="actions">🎬 动作点播</button>
+      <button class="tab" data-tab="todos">📝 待办&喊话</button>
+      <button class="tab" data-tab="settings">⚙️ 物理设置</button>
+    </div>
+
+    <!-- Tab 1: Pets -->
+    <div class="panel active" id="panel-pets">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">新增一只同屏桌宠（支持多开互撞）</span>
+        </div>
+        <div class="row">
+          <select id="add-pack-select" style="flex:1;min-width:160px;"></select>
+          <button class="btn primary" id="btn-add-pet">+ 领养一只</button>
+        </div>
+      </div>
+      <div id="pets-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </div>
+
+    <!-- Tab 2: Actions -->
+    <div class="panel" id="panel-actions">
+      <div class="card">
+        <div class="grid2">
+          <div class="field">
+            <label>目标桌宠</label>
+            <select id="action-pet-select"></select>
+          </div>
+          <div class="field">
+            <label>搜索动作名或分类</label>
+            <input type="text" id="action-search" placeholder="如：吃Token、宅舞、碎碎念、火锅…" />
+          </div>
+        </div>
+        <div id="actions-container" style="display:flex;flex-direction:column;gap:8px;max-height:56vh;overflow-y:auto;"></div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Todos & Say -->
+    <div class="panel" id="panel-todos">
+      <div class="card">
+        <div class="card-head"><span class="card-title">📣 让桌宠开口说一句话</span></div>
+        <div class="row">
+          <input type="text" id="say-input" placeholder="输入想让桌宠冒泡说的话…" style="flex:1;" />
+          <button class="btn primary" id="btn-say">发送</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">📝 桌面待办提醒（临近到期自动冒泡）</span></div>
+        <div class="grid2">
+          <input type="text" id="todo-text" placeholder="要记住的事…" />
+          <input type="datetime-local" id="todo-due" />
+        </div>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="btn primary sm" id="btn-add-todo">+ 添加待办</button>
+        </div>
+        <div id="todos-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Physics & Settings -->
+    <div class="panel" id="panel-settings">
+      <div class="card">
+        <div class="card-head"><span class="card-title">🏀 物理与抛掷手感</span></div>
+        <div class="grid2">
+          <div class="field">
+            <label>重力强度：<span id="val-gravity">1450</span></label>
+            <input type="range" id="cfg-gravity" min="0" max="3000" step="50" />
+          </div>
+          <div class="field">
+            <label>反弹弹性：<span id="val-bounce">0.56</span></label>
+            <input type="range" id="cfg-bounce" min="0.1" max="0.92" step="0.02" />
+          </div>
+          <div class="field">
+            <label>甩抛力度：<span id="val-throw">1.0</span></label>
+            <input type="range" id="cfg-throw" min="0.3" max="2.2" step="0.1" />
+          </div>
+          <div class="field">
+            <label>地面摩擦：<span id="val-friction">0.90</span></label>
+            <input type="range" id="cfg-friction" min="0.55" max="0.98" step="0.01" />
+          </div>
+        </div>
+        <div class="toggles" id="physics-toggles"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">⏱ 周期、天气与系统通知</span></div>
+        <div class="grid2">
+          <div class="field">
+            <label>碎碎念间隔（秒）：<span id="val-whisper">28</span></label>
+            <input type="range" id="cfg-whisper" min="10" max="180" step="2" />
+          </div>
+          <div class="field">
+            <label>气泡自动收起（秒，0=常驻）：<span id="val-bubble">12</span></label>
+            <input type="range" id="cfg-bubble" min="0" max="60" step="2" />
+          </div>
+          <div class="field">
+            <label>天气城市覆盖（留空自动 IP 定位）</label>
+            <input type="text" id="cfg-city" placeholder="例如：上海 / 北京 / 杭州" />
+          </div>
+        </div>
+        <div class="toggles" id="notify-toggles"></div>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="btn primary" id="btn-save-settings">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+  (() => {
+    const bootInfo = window.__AGY_PET_BOOT__ || {};
+    const appState = {
+      data: null,
+      catalog: [],
+      loadedPack: null,
+      selectedActionPetId: ''
+    };
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    async function api(url, opts = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      if (bootInfo.token) headers['X-Sidecar-Token'] = bootInfo.token;
+      const res = await fetch(url, { ...opts, headers });
+      return res.json();
+    }
+
+    // Tabs
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
+        if (btn.dataset.tab === 'actions') void loadSelectedPackActions();
+      });
+    });
+
+    // Header buttons
+    document.getElementById('btn-desktop-toggle').addEventListener('click', async () => {
+      const r = await api('/api/desktop/start', { method: 'POST', body: '{}' });
+      toast(r.ok ? '桌面宠物已启动！' : ('启动失败：' + (r.error || '未知错误')));
+      await refreshAll();
+    });
+    document.getElementById('btn-visible-toggle').addEventListener('click', async () => {
+      const r = await api('/api/desktop/toggle-visible', { method: 'POST', body: '{}' });
+      toast(r.visible ? '桌宠已显示' : '桌宠已隐藏');
+      await refreshAll();
+    });
+    document.getElementById('btn-desktop-stop').addEventListener('click', async () => {
+      await api('/api/desktop/stop', { method: 'POST', body: '{}' });
+      toast('内置桌宠浮层已卸载');
+      await refreshAll();
+    });
+    document.querySelectorAll('[data-cmd]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const action = btn.dataset.cmd;
+        const r = await api('/api/command', { method: 'POST', body: JSON.stringify({ action }) });
+        toast(r.ok ? `已发送：${btn.textContent}` : (r.error || '操作失败'));
+      });
+    });
+
+    function renderHeader() {
+      const d = appState.data;
+      if (!d) return;
+      const dotDesk = document.getElementById('dot-desktop');
+      const txtDesk = document.getElementById('txt-desktop');
+      dotDesk.className = 'dot ' + (d.desktop.running ? 'ok' : 'warn');
+      txtDesk.textContent = d.desktop.running
+        ? `已内置挂载 (CDP ${d.desktop.cdpPort || 9339}${d.desktop.visible ? '' : ' · 已隐藏'})`
+        : (d.desktop.lastError ? `未挂载 (${d.desktop.lastError.slice(0, 28)})` : '未挂载');
+
+      const dotLs = document.getElementById('dot-ls');
+      const txtLs = document.getElementById('txt-ls');
+      const tel = d.telemetry || {};
+      dotLs.className = 'dot ' + (tel.lsConnected ? 'ok' : '');
+      const statusMap = { idle: '待机', thinking: '思考中', working: '工作中', waiting: '等待确认', done: '已完成' };
+      txtLs.textContent = tel.lsConnected ? `Antigravity：${statusMap[tel.workStatus] || tel.workStatus}` : '独立模式';
+
+      const txtQ = document.getElementById('txt-quota');
+      if (tel.quota && tel.quota.groups && tel.quota.groups.length > 0) {
+        const g = tel.quota.groups.find((x) => /gemini/i.test(x.label)) || tel.quota.groups[0];
+        const b5 = g.buckets.find((b) => b.windowKind === '5h') || g.buckets[0];
+        const bw = g.buckets.find((b) => b.windowKind === 'weekly');
+        txtQ.textContent = `💰 5h剩 ${b5 ? b5.remainingPct + '%' : '?'}${bw ? ' · 周剩 ' + bw.remainingPct + '%' : ''}`;
+      } else {
+        txtQ.textContent = '💰 额度待同步';
+      }
+    }
+
+    function renderPets() {
+      const d = appState.data;
+      if (!d) return;
+      const addSel = document.getElementById('add-pack-select');
+      const actSel = document.getElementById('action-pet-select');
+      const prevAdd = addSel.value || 'gemini';
+      addSel.innerHTML = appState.catalog.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)}${c.count ? ' · ' + esc(c.count) + '动作' : ''})</option>`).join('');
+      addSel.value = prevAdd;
+
+      const pets = d.config.pets || [];
+      if (!appState.selectedActionPetId || !pets.some((p) => p.id === appState.selectedActionPetId)) {
+        appState.selectedActionPetId = pets[0] ? pets[0].id : '';
+      }
+      actSel.innerHTML = pets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.pack)})</option>`).join('');
+      actSel.value = appState.selectedActionPetId;
+
+      const list = document.getElementById('pets-list');
+      list.innerHTML = pets.map((pet) => {
+        const packOpts = appState.catalog.map((c) => `<option value="${esc(c.id)}" ${c.id === pet.pack ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+        const flags = [
+          ['roamEnabled', '🚶 漫游'],
+          ['whisperEnabled', '💬 碎碎念'],
+          ['workStatusEnabled', '⚡ 工作联动'],
+          ['balanceEnabled', '💰 额度联动'],
+          ['soundEnabled', '🔊 动作原声']
+        ];
+        return `
+          <div class="card" data-pet-id="${esc(pet.id)}">
+            <div class="card-head">
+              <span class="card-title">🐾 ${esc(pet.name)} <span style="font-weight:400;color:var(--muted);font-size:11px;">(${esc(pet.id)})</span></span>
+              <div class="pill-row">
+                <button class="btn sm" data-pet-say="${esc(pet.id)}">戳一下说话</button>
+                ${pets.length > 1 ? `<button class="btn danger sm" data-pet-del="${esc(pet.id)}">移除</button>` : ''}
+              </div>
+            </div>
+            <div class="grid2">
+              <div class="field">
+                <label>模型娘角色包</label>
+                <select data-pet-pack="${esc(pet.id)}">${packOpts}</select>
+              </div>
+              <div class="field">
+                <label>尺寸：<span>${esc(pet.size)}px</span></label>
+                <input type="range" min="110" max="420" step="10" value="${esc(pet.size)}" data-pet-size="${esc(pet.id)}" />
+              </div>
+            </div>
+            <div class="toggles">
+              ${flags.map(([k, lbl]) => `<button type="button" class="chip ${pet[k] ? 'on' : ''}" data-pet-flag="${esc(pet.id)}:${esc(k)}">${esc(lbl)}</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      list.querySelectorAll('[data-pet-pack]').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          const id = sel.dataset.petPack;
+          const pack = sel.value;
+          const hit = appState.catalog.find((c) => c.id === pack);
+          const nextName = pack === 'gemini' ? 'Gemini 猫耳娘' : (hit ? hit.name : pack);
+          await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, pack, name: nextName }) });
+          toast(`已切换角色为 ${nextName}`);
+          appState.loadedPack = null;
+          await refreshAll();
+        });
+      });
+      list.querySelectorAll('[data-pet-size]').forEach((rng) => {
+        rng.addEventListener('change', async () => {
+          const id = rng.dataset.petSize;
+          await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, size: Number(rng.value) }) });
+          toast(`尺寸已调整为 ${rng.value}px`);
+          await refreshAll();
+        });
+      });
+      list.querySelectorAll('[data-pet-flag]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const [id, key] = btn.dataset.petFlag.split(':');
+          const cur = (appState.data.config.pets || []).find((p) => p.id === id);
+          if (!cur) return;
+          await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, [key]: !cur[key] }) });
+          await refreshAll();
+        });
+      });
+      list.querySelectorAll('[data-pet-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await api('/api/pets/remove', { method: 'POST', body: JSON.stringify({ id: btn.dataset.petDel }) });
+          toast('已移除该桌宠');
+          await refreshAll();
+        });
+      });
+      list.querySelectorAll('[data-pet-say]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await api('/api/command', { method: 'POST', body: JSON.stringify({ petId: btn.dataset.petSay, action: 'whisper' }) });
+        });
+      });
+    }
+
+    document.getElementById('btn-add-pet').addEventListener('click', async () => {
+      const pack = document.getElementById('add-pack-select').value || 'gemini';
+      const r = await api('/api/pets/add', { method: 'POST', body: JSON.stringify({ pack }) });
+      toast(r.ok ? `已领养 ${r.pet.name}！` : (r.error || '添加失败'));
+      await refreshAll();
+    });
+
+    // Actions tab
+    async function loadSelectedPackActions() {
+      const pets = appState.data?.config?.pets || [];
+      const pet = pets.find((p) => p.id === appState.selectedActionPetId) || pets[0];
+      if (!pet) return;
+      const box = document.getElementById('actions-container');
+      if (!appState.loadedPack || appState.loadedPack.id !== pet.pack) {
+        box.innerHTML = '<div style="color:var(--muted);padding:12px;">正在从 aboutme-pets 拉取角色动作清单…</div>';
+        const r = await api(`/api/pack/${encodeURIComponent(pet.pack)}`);
+        if (r && r.ok) appState.loadedPack = r.pack;
+      }
+      renderActionGroups();
+    }
+
+    function renderActionGroups() {
+      const pack = appState.loadedPack;
+      const box = document.getElementById('actions-container');
+      if (!pack) return;
+      const q = (document.getElementById('action-search').value || '').trim().toLowerCase();
+      const html = (pack.categories || []).map((cat) => {
+        const ids = q ? cat.ids.filter((id) => id.toLowerCase().includes(q) || cat.name.toLowerCase().includes(q)) : cat.ids;
+        if (ids.length === 0) return '';
+        return `
+          <div class="action-group">
+            <div class="action-group-title">${esc(cat.name)} (${ids.length})</div>
+            <div class="action-chips">
+              ${ids.map((id) => `<button type="button" class="action-btn" data-play-anim="${esc(id)}">${esc(id)}</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }).filter(Boolean).join('');
+      box.innerHTML = html || '<div style="color:var(--muted);padding:10px;">没有匹配的动作</div>';
+      box.querySelectorAll('[data-play-anim]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const animId = btn.dataset.playAnim;
+          await api('/api/play', {
+            method: 'POST',
+            body: JSON.stringify({ petId: appState.selectedActionPetId, animId })
+          });
+          toast(`🎬 正在表演：${animId}`);
+        });
+      });
+    }
+
+    document.getElementById('action-pet-select').addEventListener('change', (e) => {
+      appState.selectedActionPetId = e.target.value;
+      void loadSelectedPackActions();
+    });
+    document.getElementById('action-search').addEventListener('input', renderActionGroups);
+
+    // Todos & Say
+    document.getElementById('btn-say').addEventListener('click', async () => {
+      const inp = document.getElementById('say-input');
+      const text = inp.value.trim();
+      if (!text) return;
+      await api('/api/say', { method: 'POST', body: JSON.stringify({ text }) });
+      inp.value = '';
+      toast('已让桌宠说出来啦！');
+    });
+
+    function renderTodos() {
+      const todos = appState.data?.config?.todos || [];
+      const list = document.getElementById('todos-list');
+      if (todos.length === 0) {
+        list.innerHTML = '<div style="color:var(--muted);font-size:12px;">暂无待办事项，添加后桌宠会按到期时间冒泡提醒你~</div>';
+        return;
+      }
+      list.innerHTML = todos.map((td) => `
+        <div class="todo-item ${td.done ? 'done' : ''}">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;">
+            <input type="checkbox" ${td.done ? 'checked' : ''} data-td-toggle="${esc(td.id)}" />
+            <span class="todo-txt">${esc(td.text)}${td.dueAt ? ` <span style="color:var(--warn);font-size:11px;">(${esc(td.dueAt.replace('T', ' '))})</span>` : ''}</span>
+          </label>
+          <button class="btn danger sm" data-td-del="${esc(td.id)}">×</button>
+        </div>
+      `).join('');
+
+      list.querySelectorAll('[data-td-toggle]').forEach((chk) => {
+        chk.addEventListener('change', async () => {
+          await api(`/api/todos/${encodeURIComponent(chk.dataset.tdToggle)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ done: chk.checked })
+          });
+          await refreshAll();
+        });
+      });
+      list.querySelectorAll('[data-td-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await api(`/api/todos/${encodeURIComponent(btn.dataset.tdDel)}`, { method: 'DELETE' });
+          await refreshAll();
+        });
+      });
+    }
+
+    document.getElementById('btn-add-todo').addEventListener('click', async () => {
+      const txtEl = document.getElementById('todo-text');
+      const dueEl = document.getElementById('todo-due');
+      const text = txtEl.value.trim();
+      if (!text) return;
+      await api('/api/todos', { method: 'POST', body: JSON.stringify({ text, dueAt: dueEl.value || '' }) });
+      txtEl.value = '';
+      dueEl.value = '';
+      toast('待办已添加');
+      await refreshAll();
+    });
+
+    // Settings
+    function renderSettings() {
+      const cfg = appState.data?.config;
+      if (!cfg) return;
+      const p = cfg.physics || {};
+      const t = cfg.timing || {};
+      const n = cfg.notifications || {};
+
+      const bindRange = (id, valId, v) => {
+        const el = document.getElementById(id);
+        el.value = v;
+        document.getElementById(valId).textContent = v;
+        el.oninput = () => { document.getElementById(valId).textContent = el.value; };
+      };
+      bindRange('cfg-gravity', 'val-gravity', p.gravity);
+      bindRange('cfg-bounce', 'val-bounce', p.bounce);
+      bindRange('cfg-throw', 'val-throw', p.throwPower);
+      bindRange('cfg-friction', 'val-friction', p.friction);
+      bindRange('cfg-whisper', 'val-whisper', t.whisperSec);
+      bindRange('cfg-bubble', 'val-bubble', t.bubbleAutoHideSec);
+      document.getElementById('cfg-city').value = cfg.weatherCity || '';
+
+      const pt = document.getElementById('physics-toggles');
+      const pFlags = [
+        ['topBounce', '⬆️ 顶部反弹', p.topBounce],
+        ['petCollision', '💥 多宠互撞', p.petCollision],
+        ['impactAnim', '⚡ 撞击动画', p.impactAnim]
+      ];
+      pt.innerHTML = pFlags.map(([k, lbl, on]) => `<button type="button" class="chip ${on ? 'on' : ''}" data-pflag="${k}">${lbl}</button>`).join('');
+      pt.querySelectorAll('[data-pflag]').forEach((b) => {
+        b.onclick = () => b.classList.toggle('on');
+      });
+
+      const nt = document.getElementById('notify-toggles');
+      const nFlags = [
+        ['autoLaunchDesktop', '🚀 随插件自动挂载桌宠', cfg.autoLaunchDesktop],
+        ['enabled', '🔔 系统通知总开关', n.enabled],
+        ['onTurnDone', '✨ 回合完成通知', n.onTurnDone],
+        ['onWaiting', '⚠️ 等待审批通知', n.onWaiting]
+      ];
+      nt.innerHTML = nFlags.map(([k, lbl, on]) => `<button type="button" class="chip ${on ? 'on' : ''}" data-nflag="${k}">${lbl}</button>`).join('');
+      nt.querySelectorAll('[data-nflag]').forEach((b) => {
+        b.onclick = () => b.classList.toggle('on');
+      });
+    }
+
+    document.getElementById('btn-save-settings').addEventListener('click', async () => {
+      const isP = (k) => document.querySelector(`[data-pflag="${k}"]`)?.classList.contains('on');
+      const isN = (k) => document.querySelector(`[data-nflag="${k}"]`)?.classList.contains('on');
+      await api('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          autoLaunchDesktop: isN('autoLaunchDesktop'),
+          weatherCity: document.getElementById('cfg-city').value.trim(),
+          physics: {
+            gravity: Number(document.getElementById('cfg-gravity').value),
+            bounce: Number(document.getElementById('cfg-bounce').value),
+            throwPower: Number(document.getElementById('cfg-throw').value),
+            friction: Number(document.getElementById('cfg-friction').value),
+            topBounce: isP('topBounce'),
+            petCollision: isP('petCollision'),
+            impactAnim: isP('impactAnim')
+          },
+          timing: {
+            whisperSec: Number(document.getElementById('cfg-whisper').value),
+            bubbleAutoHideSec: Number(document.getElementById('cfg-bubble').value)
+          },
+          notifications: {
+            enabled: isN('enabled'),
+            onTurnDone: isN('onTurnDone'),
+            onWaiting: isN('onWaiting')
+          }
+        })
+      });
+      toast('设置已保存并即时生效！');
+      await refreshAll();
+    });
+
+    async function refreshAll() {
+      const [st, cat] = await Promise.all([
+        api('/api/state'),
+        appState.catalog.length > 0 ? Promise.resolve({ items: appState.catalog }) : api('/api/catalog')
+      ]);
+      appState.data = st;
+      if (cat && Array.isArray(cat.items)) appState.catalog = cat.items;
+      renderHeader();
+      renderPets();
+      renderTodos();
+      renderSettings();
+    }
+
+    // Live SSE sync (telemetry + config + desktop status)
+    try {
+      const es = new EventSource('/api/events');
+      es.addEventListener('config', (e) => {
+        if (appState.data) {
+          appState.data.config = JSON.parse(e.data);
+          renderHeader();
+          renderPets();
+          renderTodos();
+          renderSettings();
+        }
+      });
+      es.addEventListener('telemetry', (e) => {
+        if (appState.data) {
+          appState.data.telemetry = JSON.parse(e.data);
+          renderHeader();
+        }
+      });
+      es.addEventListener('desktop-status', (e) => {
+        if (appState.data) {
+          const st = JSON.parse(e.data);
+          appState.data.desktop = { ...appState.data.desktop, ...st };
+          renderHeader();
+        }
+      });
+    } catch {}
+
+    void refreshAll();
+  })();
+  </script>
+</body>
+</html>

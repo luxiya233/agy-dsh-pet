@@ -1,0 +1,7 @@
+node_modules/
+runtime_server.json
+.mcp-trash/
+*.log
+*.tmp*
+.DS_Store
+Thumbs.db

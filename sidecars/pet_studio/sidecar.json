@@ -1,0 +1,20 @@
+{
+  "command": "node",
+  "args": [
+    "server.cjs"
+  ],
+  "restart_policy": "on-failure",
+  "display_name": "AGY 灵动桌宠控制台",
+  "description": "独立零侵入透明置顶桌面宠物控制中心：管理多只桌宠、切换 aboutme-pets 9 位模型娘角色、点播 100+ 透明动画、调节物理抛掷手感、配置碎碎念/待办/天气与 Antigravity 工作状态联动。",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "AGY 灵动桌宠",
+    "views": [
+      {
+        "title": "灵动桌宠控制台",
+        "path": "/ui.html",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+      }
+    ]
+  }
+}

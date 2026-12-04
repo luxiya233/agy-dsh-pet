@@ -1,0 +1,18 @@
+{
+  "name": "agy-dsh-pet",
+  "displayName": "AGY 灵动桌宠",
+  "version": "1.2.1",
+  "description": "面向 Google Antigravity 的零侵入内置桌面宠物插件（致敬 dsh-pet，原生直连 aboutme-pets 9 位模型娘 1040 动作）：零托盘图标、不改 app.asar、像素级点击穿透、窗口内漫步与 Q 弹物理甩抛、多开互撞、三段式睡觉、实时联动思考/审批/模型额度。",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "luxiya233",
+    "url": "https://github.com/luxiya233"
+  },
+  "homepage": "https://github.com/luxiya233/agy-dsh-pet",
+  "repository": "https://github.com/luxiya233/agy-dsh-pet",
+  "suggestedPrompts": [
+    "打开灵动桌宠控制台",
+    "让桌宠表演一个动作或切换角色",
+    "让桌宠去睡觉或帮我查一下当前天气"
+  ]
+}
