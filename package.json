@@ -1,6 +1,6 @@
 {
   "name": "agy-dsh-pet",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "Zero-invasive embedded desktop pet plugin for Google Antigravity (zero tray icon, zero app.asar patch, native aboutme-pets support).",
   "license": "MIT",

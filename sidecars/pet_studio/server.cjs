@@ -400,7 +400,10 @@ function mapWeatherCode(code) {
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
-  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
+  return (
+    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin) ||
+    /^plugin:\/\/agy-dsh-pet--[a-z0-9_-]+$/i.test(origin)
+  );
 }
 
 function corsHeaders(req) {
@@ -917,7 +920,7 @@ class AgyDshPetServer {
     return {
       ok: true,
       pluginId: PLUGIN_ID,
-      version: '1.2.1',
+      version: '1.2.2',
       port: this.port,
       desktop: {
         mode: 'embedded',
@@ -941,8 +944,12 @@ class AgyDshPetServer {
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
     const hdr = String(req.headers['x-sidecar-token'] || '').trim();
     if (hdr && hdr === this.token) return true;
-    // Allow same-origin UI fetch when origin matches our loopback port
-    if (origin === `http://${BIND_HOST}:${this.port}` || origin === `http://localhost:${this.port}`) return true;
+    // Allow same-origin UI fetch when origin matches our loopback port or our own Antigravity Sidecar plugin:// origin
+    if (
+      origin === `http://${BIND_HOST}:${this.port}` ||
+      origin === `http://localhost:${this.port}` ||
+      /^plugin:\/\/agy-dsh-pet--[a-z0-9_-]+$/i.test(origin)
+    ) return true;
     // Allow local loopback script/CLI with no Origin header
     if (!origin) return true;
     return false;

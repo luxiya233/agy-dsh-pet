@@ -505,6 +505,53 @@
       requestAnimationFrame(reposition);
     };
 
+    const renderPacksView = () => {
+      menu.innerHTML = '';
+      menu.style.width = '226px';
+
+      const head = document.createElement('div');
+      head.className = 'agypet-mhead';
+      head.style.display = 'flex';
+      head.style.alignItems = 'center';
+      head.style.justifyContent = 'space-between';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'agypet-achip';
+      backBtn.textContent = '← 返回';
+      backBtn.addEventListener('click', (e) => { e.stopPropagation(); renderMainView(); });
+      const title = document.createElement('span');
+      title.textContent = '🎭 切换角色';
+      head.appendChild(backBtn);
+      head.appendChild(title);
+      menu.appendChild(head);
+
+      const listEl = document.createElement('div');
+      listEl.className = 'agypet-mlist';
+      listEl.textContent = '加载角色列表…';
+      menu.appendChild(listEl);
+      requestAnimationFrame(reposition);
+
+      fetch(`${SERVER_URL}/api/catalog`)
+        .then((r) => r.json())
+        .then((j) => {
+          listEl.innerHTML = '';
+          const items = (j && Array.isArray(j.items)) ? j.items : [];
+          for (const it of items) {
+            const isCur = actor.pet.pack === it.id;
+            addItem(listEl, `${isCur ? '✓ ' : ''}${it.name}`, () => {
+              closeContextMenu();
+              if (isCur) return;
+              const nextName = it.id === 'gemini' ? 'Gemini 猫耳娘' : it.name;
+              void apiPost('/api/pets/update', { id: actor.id, pack: it.id, name: nextName });
+            }, it.count ? `${it.count}` : '');
+          }
+          requestAnimationFrame(reposition);
+        })
+        .catch(() => {
+          listEl.textContent = '加载失败';
+        });
+    };
+
     const renderMainView = () => {
       menu.innerHTML = '';
       menu.style.width = '';
@@ -515,6 +562,7 @@
       menu.appendChild(head);
 
       addItem(menu, '🎬 点播动作', () => renderActionsView(), '▸');
+      addItem(menu, '🎭 切换角色', () => renderPacksView(), '▸');
       addItem(menu, '💬 碎碎念一句', () => { closeContextMenu(); actor.triggerWhisper(); });
       addItem(menu, '💰 查看模型额度', () => { closeContextMenu(); void apiPost('/api/command', { petId: actor.id, action: 'check-balance' }); });
       addItem(menu, '🌤️ 查询当前天气', () => { closeContextMenu(); void apiPost('/api/command', { petId: actor.id, action: 'check-weather' }); });
@@ -1007,10 +1055,18 @@
       this.enterWorkPose(st, tel, true);
     }
 
-    async loadPack(packId) {
+    async loadPack(packId, isSwitch = false) {
+      const switchSeq = ++this.playSeq;
+      this.loadingAnim = true;
+      this.roaming = false;
+      this.stopAudio();
+      if (isSwitch) {
+        this.showBubble(`正在切换为「${this.pet.name}」…`, { title: '🎭 换装中', kind: 'normal', durationMs: 4000 });
+      }
       try {
         const p = await fetchPack(packId);
-        if (!alive) return;
+        if (!alive || switchSeq !== this.playSeq) return;
+        this.loadingAnim = false;
         this.pack = p;
         this.lastDrawSig = '';
         this.lastWorkStatus = 'idle';
@@ -1019,9 +1075,17 @@
           this.handleWorkStatus(telemetry, true);
         } else {
           this.returnToIdle();
-          this.showBubble(`你好呀，我是 ${this.pet.name}！`, { title: '🐾 上线啦', kind: 'normal', durationMs: 5000 });
+          this.showBubble(
+            isSwitch ? `换装完成！现在是 ${this.pet.name} 啦~` : `你好呀，我是 ${this.pet.name}！`,
+            { title: isSwitch ? '✨ 切换成功' : '🐾 上线啦', kind: 'normal', durationMs: 4500 }
+          );
         }
-      } catch {}
+      } catch {
+        if (switchSeq === this.playSeq) {
+          this.loadingAnim = false;
+          this.showBubble('切换角色包失败，请检查网络后重试~', { title: '⚠️ 切换失败', kind: 'waiting', durationMs: 5000 });
+        }
+      }
     }
 
     updateConfig(nextPet) {
@@ -1029,7 +1093,7 @@
       const sizeChanged = this.pet.size !== nextPet.size;
       this.pet = nextPet;
       if (sizeChanged) this.applySize(nextPet.size);
-      if (packChanged) void this.loadPack(nextPet.pack);
+      if (packChanged) void this.loadPack(nextPet.pack, true);
     }
 
     step(dtMs, dt, wall) {

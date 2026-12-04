@@ -567,9 +567,19 @@
           const pack = sel.value;
           const hit = appState.catalog.find((c) => c.id === pack);
           const nextName = pack === 'gemini' ? 'Gemini 猫耳娘' : (hit ? hit.name : pack);
-          await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, pack, name: nextName }) });
-          toast(`已切换角色为 ${nextName}`);
-          appState.loadedPack = null;
+          sel.disabled = true;
+          toast(`正在热切换为 ${nextName}…`);
+          try {
+            const r = await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, pack, name: nextName }) });
+            if (!r || !r.ok) {
+              toast(`切换失败：${(r && r.error) || '请求被拒绝'}`);
+            } else {
+              toast(`已热切换为 ${nextName}！`);
+              appState.loadedPack = null;
+            }
+          } finally {
+            sel.disabled = false;
+          }
           await refreshAll();
         });
       });
@@ -815,9 +825,12 @@
         if (appState.data) {
           appState.data.config = JSON.parse(e.data);
           renderHeader();
-          renderPets();
+          const activeEl = document.activeElement;
+          const editingPetControl = activeEl && document.getElementById('pets-list')?.contains(activeEl);
+          if (!editingPetControl) renderPets();
           renderTodos();
-          renderSettings();
+          const editingSettings = activeEl && document.getElementById('panel-settings')?.contains(activeEl);
+          if (!editingSettings) renderSettings();
         }
       });
       es.addEventListener('telemetry', (e) => {
