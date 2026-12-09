@@ -6,6 +6,31 @@ const os = require('node:os');
 const http = require('node:http');
 
 const OVERLAY_JS_PATH = path.join(__dirname, 'overlay.js');
+const OVERLAY_MODULE_PATHS = [
+  path.join(__dirname, 'overlay-modules', 'sfx.js'),
+  path.join(__dirname, 'overlay-modules', 'pose-scheduler.js'),
+  path.join(__dirname, 'overlay-modules', 'lines.js'),
+  path.join(__dirname, 'overlay-modules', 'styles.js'),
+  path.join(__dirname, 'overlay-modules', 'token-speed.js')
+];
+let cachedOverlay = { sig: '', code: '' };
+
+function readOverlayCode() {
+  const files = [...OVERLAY_MODULE_PATHS.filter((p) => fs.existsSync(p)), OVERLAY_JS_PATH];
+  const sig = files
+    .map((p) => {
+      const st = fs.statSync(p);
+      return `${p}:${st.mtimeMs}:${st.size}`;
+    })
+    .join('|');
+  if (cachedOverlay.code && cachedOverlay.sig === sig) {
+    return cachedOverlay.code;
+  }
+  const parts = files.map((p) => fs.readFileSync(p, 'utf8'));
+  const code = parts.join('\n;\n');
+  cachedOverlay = { sig, code };
+  return code;
+}
 
 function discoverCdpPorts() {
   const ports = [];
@@ -16,16 +41,12 @@ function discoverCdpPorts() {
   if (process.env.AGY_PET_CDP_PORT) addPort(process.env.AGY_PET_CDP_PORT);
   addPort(9339);
 
-  // Also check Chromium DevToolsActivePort in Antigravity userData folders (Windows / macOS / Linux)
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const activePortCandidates = [
     path.join(appData, 'Antigravity', 'DevToolsActivePort'),
     path.join(appData, 'antigravity', 'DevToolsActivePort'),
-    path.join(localApp, 'Antigravity', 'DevToolsActivePort'),
-    path.join(os.homedir(), 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort'),
-    path.join(os.homedir(), '.config', 'Antigravity', 'DevToolsActivePort'),
-    path.join(os.homedir(), '.config', 'antigravity', 'DevToolsActivePort')
+    path.join(localApp, 'Antigravity', 'DevToolsActivePort')
   ];
   for (const fp of activePortCandidates) {
     try {
@@ -46,7 +67,16 @@ function httpGetJson(url, timeoutMs = 2000) {
         return reject(new Error(`HTTP ${res.statusCode}`));
       }
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let total = 0;
+      res.on('data', (c) => {
+        total += c.length;
+        if (total > 4 * 1024 * 1024) {
+          req.destroy(new Error('CDP JSON too large'));
+          return;
+        }
+        chunks.push(c);
+      });
+      res.on('error', reject);
       res.on('end', () => {
         try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (e) { reject(e); }
       });
@@ -56,14 +86,36 @@ function httpGetJson(url, timeoutMs = 2000) {
   });
 }
 
+function normalizeOrigin(rawUrl) {
+  try {
+    return new URL(String(rawUrl || '')).origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 function isAntigravityHostPage(target, excludeOrigin = '') {
   if (!target || target.type !== 'page' || !target.webSocketDebuggerUrl) return false;
-  const url = String(target.url || '');
-  if (!/^https?:\/\/(127\.0\.0\.1|localhost):\d+\//i.test(url)) return false;
-  if (/^devtools:|^chrome-extension:|^plugin:|^data:/i.test(url)) return false;
-  if (/\/ui\.html(\?|$)/i.test(url)) return false;
-  if (excludeOrigin && url.startsWith(excludeOrigin)) return false;
-  return true;
+  const rawUrl = String(target.url || '');
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') return false;
+  if (!parsed.port) return false;
+  if (/\/ui\.html$/i.test(parsed.pathname)) return false;
+
+  const exclNorm = normalizeOrigin(excludeOrigin);
+  if (exclNorm && parsed.origin.toLowerCase() === exclNorm) return false;
+
+  // Verify Antigravity host window characteristics so we never inject into unrelated localhost dev tabs
+  const title = String(target.title || '');
+  const isAgyTitle = /antigravity/i.test(title);
+  const isAgyPath = /^\/(c\/|workbench\/|agent\/)/i.test(parsed.pathname);
+  return isAgyTitle || isAgyPath;
 }
 
 async function findHostTargets(excludeOrigin = '') {
@@ -93,6 +145,7 @@ function evaluateEphemeral(wsUrl, expression, timeoutMs = 6000) {
       try { ws.close(); } catch {}
       reject(new Error('CDP evaluate timeout'));
     }, timeoutMs);
+    timer.unref?.();
 
     const finish = (err, val) => {
       if (settled) return;
@@ -139,20 +192,24 @@ function evaluateEphemeral(wsUrl, expression, timeoutMs = 6000) {
   });
 }
 
-async function mountInAntigravity({ serverUrl, token, buildId }) {
+async function mountInAntigravity({ serverUrl, token, buildId, onOriginsDiscovered }) {
   const excludeOrigin = String(serverUrl || '').replace(/\/+$/, '');
   const probe = await findHostTargets(excludeOrigin);
   if (!probe.ok) {
-    return { ok: false, cdpPort: null, mountedCount: 0, error: probe.error };
+    return { ok: false, cdpPort: null, mountedCount: 0, mountedOrigins: [], error: probe.error };
   }
 
-  const overlayCode = fs.readFileSync(OVERLAY_JS_PATH, 'utf8');
+  const discoveredOrigins = [...new Set(probe.targets.map((t) => normalizeOrigin(t.url)).filter(Boolean))];
+  if (typeof onOriginsDiscovered === 'function' && discoveredOrigins.length > 0) {
+    try { onOriginsDiscovered(discoveredOrigins); } catch {}
+  }
+
+  let overlayCode = null;
   let mountedCount = 0;
   let lastErr = '';
 
   for (const target of probe.targets) {
     try {
-      // Quick check if exact same build + serverUrl is already healthy inside this page
       const checkExpr = `(() => {
         const cur = window.__AGY_DSH_PET_INSTANCE__;
         if (cur && cur.alive && cur.buildId === ${JSON.stringify(buildId)} && cur.serverUrl === ${JSON.stringify(serverUrl)} && document.getElementById('agy-dsh-pet-stage')) {
@@ -166,6 +223,9 @@ async function mountInAntigravity({ serverUrl, token, buildId }) {
         continue;
       }
 
+      if (overlayCode === null) {
+        overlayCode = readOverlayCode();
+      }
       const mountExpr = `(() => {
         window.__AGY_DSH_PET_BOOT__ = ${JSON.stringify({ serverUrl, token: token || '', buildId })};
         ${overlayCode}
@@ -183,12 +243,13 @@ async function mountInAntigravity({ serverUrl, token, buildId }) {
     cdpPort: probe.port,
     targetCount: probe.targets.length,
     mountedCount,
+    mountedOrigins: discoveredOrigins,
     error: mountedCount > 0 ? '' : (lastErr || 'Mount returned false')
   };
 }
 
-async function unmountFromAntigravity() {
-  const probe = await findHostTargets();
+async function unmountFromAntigravity(excludeOrigin = '') {
+  const probe = await findHostTargets(excludeOrigin);
   if (!probe.ok) return { ok: true, unmountedCount: 0 };
   let unmountedCount = 0;
   for (const target of probe.targets) {

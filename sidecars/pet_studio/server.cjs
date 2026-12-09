@@ -5,16 +5,42 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
-const https = require('node:https');
-const crypto = require('node:crypto');
 const { mountInAntigravity, unmountFromAntigravity } = require('./cdp-injector.cjs');
+const { inspectSidecars, restartSidecar, reloadPluginIframes } = require('./sidecar-doctor.cjs');
+const {
+  ensureDir, randomSuffix, writeBufferAtomic, writeJsonAtomic,
+  readJsonSafe, normalizePet, normalizeConfig
+} = require('./lib/config-store.cjs');
+const {
+  CONV_ID_RE, readTranscriptTokenStats, createEmptyTokenSpeed, TokenSpeedTracker
+} = require('./lib/transcript-stats.cjs');
+const { readConversationRealModel } = require('./lib/antigravity-model.cjs');
+const { HookTurnTracker } = require('./lib/hook-state.cjs');
+const { CustomQuotesStore } = require('./lib/custom-quotes.cjs');
+const {
+  FALLBACK_CATALOG, httpGetBuffer, resolveSafeCachePath, createAboutmeFetcher
+} = require('./lib/aboutme-assets.cjs');
+const {
+  callLanguageServerRpc, parseQuotaGroups, fetchWeatherData
+} = require('./lib/weather-rpc.cjs');
+
+const STATIC_TEXT_CACHE = new Map();
+async function readStaticTextCached(filePath) {
+  const st = await fs.promises.stat(filePath);
+  const hit = STATIC_TEXT_CACHE.get(filePath);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.text;
+  const text = await fs.promises.readFile(filePath, 'utf8');
+  STATIC_TEXT_CACHE.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, text });
+  return text;
+}
 
 const PLUGIN_ID = 'agy-dsh-pet';
 const SIDECAR_ID = 'pet_studio';
 const BIND_HOST = '127.0.0.1';
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
 const UI_HTML_PATH = path.join(__dirname, 'ui.html');
-const OVERLAY_BUILD_ID = 'embed-v1.2-' + Date.now().toString(36);
+const UI_CSS_PATH = path.join(__dirname, 'ui.css');
+const OVERLAY_BUILD_ID = 'embed-v1.3-' + Date.now().toString(36);
 
 const DATA_DIR = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR
   ? path.resolve(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR)
@@ -26,401 +52,22 @@ const SERVER_INFO_PATH = path.join(DATA_DIR, 'server_info.json');
 const RUNTIME_PTR_PATH = path.join(PLUGIN_ROOT, 'runtime_server.json');
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,48}$/;
+const fetchAboutmeAsset = createAboutmeFetcher(CACHE_DIR, writeBufferAtomic);
 
-const CDN_BASES = [
-  'https://cdn.jsdelivr.net/gh/hunmer/aboutme-pets@main/',
-  'https://raw.githubusercontent.com/hunmer/aboutme-pets/main/'
-];
-
-const FALLBACK_CATALOG = [
-  { id: 'gemini', name: 'Gemini 猫耳娘', count: 100, hasAudio: true },
-  { id: 'dsh1', name: '蓝毛小女仆·新动作包', count: 167, hasAudio: true },
-  { id: 'dsh', name: '蓝毛小女仆', count: 101, hasAudio: false },
-  { id: 'claude', name: 'Claude 动作包', count: 166, hasAudio: true },
-  { id: 'gpt', name: 'GPT 动作包', count: 92, hasAudio: false },
-  { id: 'qwen', name: 'Qwen 动作包', count: 106, hasAudio: true },
-  { id: 'glm', name: 'GLM 蓝狐耳娘', count: 97, hasAudio: true },
-  { id: 'grok', name: 'Grok 金发小魔女', count: 106, hasAudio: true },
-  { id: 'kimi', name: 'Kimi 星芒小女仆', count: 105, hasAudio: true }
-];
-
-const DEFAULT_CONFIG = {
-  version: 1,
-  autoLaunchDesktop: true,
-  desktopVisible: true,
-  weatherCity: '',
-  physics: {
-    gravity: 1450,
-    bounce: 0.56,
-    friction: 0.9,
-    throwPower: 1.0,
-    topBounce: true,
-    petCollision: true,
-    impactAnim: true
-  },
-  timing: {
-    whisperSec: 28,
-    sleepTalkSec: 45,
-    balanceSec: 900,
-    bubbleAutoHideSec: 12,
-    roamIntervalSec: 18
-  },
-  notifications: {
-    enabled: true,
-    onTurnDone: true,
-    onWaiting: true
-  },
-  pets: [
-    {
-      id: 'pet-1',
-      name: 'Gemini 猫耳娘',
-      pack: 'gemini',
-      size: 220,
-      enabled: true,
-      lockedScreen: false,
-      roamEnabled: true,
-      whisperEnabled: true,
-      workStatusEnabled: true,
-      balanceEnabled: true,
-      soundEnabled: false,
-      soundVolume: 0.65,
-      corner: 'bottom-right',
-      marginX: 36,
-      marginY: 18
-    }
-  ],
-  todos: []
-};
-
-function ensureDir(dir) {
-  fs.mkdirSync(dir, { recursive: true });
+function isSelfOrigin(origin, port) {
+  if (!origin) return false;
+  const o = String(origin).toLowerCase();
+  if (/^plugin:\/\/agy-dsh-pet--[a-z0-9_-]+$/i.test(o)) return true;
+  if (port && (o === `http://${BIND_HOST}:${port}` || o === `http://localhost:${port}`)) return true;
+  return false;
 }
 
-function randomSuffix() {
-  return crypto.randomBytes(4).toString('hex');
-}
-
-function writeBufferAtomic(filePath, buf) {
-  ensureDir(path.dirname(filePath));
-  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomSuffix()}`;
-  fs.writeFileSync(tmp, buf);
-  try {
-    fs.renameSync(tmp, filePath);
-  } catch {
-    fs.copyFileSync(tmp, filePath);
-    try { fs.rmSync(tmp, { force: true }); } catch {}
-  }
-}
-
-function writeJsonAtomic(filePath, obj) {
-  writeBufferAtomic(filePath, Buffer.from(JSON.stringify(obj, null, 2) + '\n', 'utf8'));
-}
-
-function readJsonSafe(filePath) {
-  try {
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function clamp(n, min, max, fallback) {
-  const v = Number(n);
-  if (!Number.isFinite(v)) return fallback;
-  return Math.max(min, Math.min(max, v));
-}
-
-function normalizePet(raw, idx) {
-  const def = DEFAULT_CONFIG.pets[0];
-  const p = raw && typeof raw === 'object' ? raw : {};
-  const id = String(p.id || `pet-${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || `pet-${idx + 1}`;
-  const pack = String(p.pack || 'gemini').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'gemini';
-  const corners = ['bottom-right', 'bottom-left', 'top-right', 'top-left'];
-  return {
-    id,
-    name: String(p.name || (pack === 'gemini' ? 'Gemini 猫耳娘' : pack)).trim().slice(0, 32) || 'Gemini 猫耳娘',
-    pack,
-    size: Math.round(clamp(p.size, 110, 480, def.size)),
-    enabled: p.enabled !== false,
-    lockedScreen: Boolean(p.lockedScreen),
-    roamEnabled: p.roamEnabled !== false,
-    whisperEnabled: p.whisperEnabled !== false,
-    workStatusEnabled: p.workStatusEnabled !== false,
-    balanceEnabled: p.balanceEnabled !== false,
-    soundEnabled: Boolean(p.soundEnabled),
-    soundVolume: Math.round(clamp(p.soundVolume, 0, 1, def.soundVolume) * 100) / 100,
-    corner: corners.includes(p.corner) ? p.corner : 'bottom-right',
-    marginX: Math.round(clamp(p.marginX, 0, 1200, def.marginX)),
-    marginY: Math.round(clamp(p.marginY, 0, 1200, def.marginY))
-  };
-}
-
-function normalizeConfig(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const phys = src.physics && typeof src.physics === 'object' ? src.physics : {};
-  const tm = src.timing && typeof src.timing === 'object' ? src.timing : {};
-  const ntf = src.notifications && typeof src.notifications === 'object' ? src.notifications : {};
-  const petsRaw = Array.isArray(src.pets) && src.pets.length > 0 ? src.pets : DEFAULT_CONFIG.pets;
-  const seenIds = new Set();
-  const pets = [];
-  for (let i = 0; i < petsRaw.length && pets.length < 6; i++) {
-    const np = normalizePet(petsRaw[i], i);
-    if (seenIds.has(np.id)) np.id = `${np.id}-${i + 1}`;
-    seenIds.add(np.id);
-    pets.push(np);
-  }
-  const todos = Array.isArray(src.todos)
-    ? src.todos
-        .filter((t) => t && typeof t === 'object' && String(t.text || '').trim())
-        .slice(0, 60)
-        .map((t, i) => ({
-          id: String(t.id || `td-${Date.now()}-${i}`),
-          text: String(t.text).trim().slice(0, 120),
-          dueAt: t.dueAt ? String(t.dueAt) : '',
-          done: Boolean(t.done),
-          createdAt: Number(t.createdAt) || Date.now()
-        }))
-    : [];
-
-  return {
-    version: 1,
-    autoLaunchDesktop: src.autoLaunchDesktop !== false,
-    desktopVisible: src.desktopVisible !== false,
-    weatherCity: String(src.weatherCity || '').trim().slice(0, 48),
-    physics: {
-      gravity: Math.round(clamp(phys.gravity, 0, 3600, DEFAULT_CONFIG.physics.gravity)),
-      bounce: Math.round(clamp(phys.bounce, 0.1, 0.95, DEFAULT_CONFIG.physics.bounce) * 100) / 100,
-      friction: Math.round(clamp(phys.friction, 0.5, 0.99, DEFAULT_CONFIG.physics.friction) * 100) / 100,
-      throwPower: Math.round(clamp(phys.throwPower, 0.2, 2.5, DEFAULT_CONFIG.physics.throwPower) * 100) / 100,
-      topBounce: phys.topBounce !== false,
-      petCollision: phys.petCollision !== false,
-      impactAnim: phys.impactAnim !== false
-    },
-    timing: {
-      whisperSec: Math.round(clamp(tm.whisperSec, 8, 600, DEFAULT_CONFIG.timing.whisperSec)),
-      sleepTalkSec: Math.round(clamp(tm.sleepTalkSec, 15, 600, DEFAULT_CONFIG.timing.sleepTalkSec)),
-      balanceSec: Math.round(clamp(tm.balanceSec, 60, 7200, DEFAULT_CONFIG.timing.balanceSec)),
-      bubbleAutoHideSec: Math.round(clamp(tm.bubbleAutoHideSec, 0, 120, DEFAULT_CONFIG.timing.bubbleAutoHideSec)),
-      roamIntervalSec: Math.round(clamp(tm.roamIntervalSec, 6, 180, DEFAULT_CONFIG.timing.roamIntervalSec))
-    },
-    notifications: {
-      enabled: ntf.enabled !== false,
-      onTurnDone: ntf.onTurnDone !== false,
-      onWaiting: ntf.onWaiting !== false
-    },
-    pets,
-    todos
-  };
-}
-
-function httpGetBuffer(url, timeoutMs = 25000, redirects = 0) {
-  return new Promise((resolve, reject) => {
-    if (redirects > 5) return reject(new Error('Too many redirects'));
-    const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(
-      url,
-      {
-        headers: { 'User-Agent': 'agy-dsh-pet/1.1' },
-        timeout: timeoutMs
-      },
-      (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          const next = new URL(res.headers.location, url).toString();
-          httpGetBuffer(next, timeoutMs, redirects + 1).then(resolve, reject);
-          return;
-        }
-        if (res.statusCode !== 200) {
-          res.resume();
-          return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
-        }
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => resolve(Buffer.concat(chunks)));
-      }
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      reject(new Error(`Timeout fetching ${url}`));
-    });
-    req.on('error', reject);
-  });
-}
-
-function encodeRelPath(rel) {
-  return rel
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-}
-
-function resolveSafeCachePath(baseDir, relSegments) {
-  const root = path.resolve(baseDir);
-  const resolved = path.resolve(root, ...relSegments);
-  const rootPrefix = root.endsWith(path.sep) ? root : root + path.sep;
-  if (resolved !== root && !resolved.startsWith(rootPrefix)) {
-    throw new Error('Path traversal blocked');
-  }
-  return resolved;
-}
-
-async function fetchAboutmeAsset(relPath, cacheSegments, maxAgeMs = 7 * 24 * 3600 * 1000) {
-  const localPath = resolveSafeCachePath(CACHE_DIR, cacheSegments);
-  try {
-    if (fs.existsSync(localPath)) {
-      const st = fs.statSync(localPath);
-      if (st.size > 0 && Date.now() - st.mtimeMs < maxAgeMs) {
-        return fs.readFileSync(localPath);
-      }
-    }
-  } catch {}
-
-  const encoded = encodeRelPath(relPath);
-  let lastErr = null;
-  for (const base of CDN_BASES) {
-    try {
-      const buf = await httpGetBuffer(base + encoded, 30000);
-      if (buf && buf.length > 0) {
-        writeBufferAtomic(localPath, buf);
-        return buf;
-      }
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  if (fs.existsSync(localPath)) {
-    return fs.readFileSync(localPath);
-  }
-  throw lastErr || new Error(`Failed to fetch ${relPath}`);
-}
-
-function callLanguageServerRpc(method, payload = {}, timeoutMs = 4000) {
-  const rawAddr = (process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-  const csrf = (process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
-  if (!rawAddr || !csrf) {
-    return Promise.resolve({ error: 'LS env unavailable' });
-  }
-  const baseUrl = /^https?:\/\//i.test(rawAddr) ? rawAddr : `http://${rawAddr}`;
-  let urlObj;
-  try {
-    urlObj = new URL(`/exa.language_server_pb.LanguageServerService/${method}`, baseUrl);
-  } catch (err) {
-    return Promise.resolve({ error: err.message });
-  }
-  const isHttps = urlObj.protocol === 'https:';
-  const transport = isHttps ? https : http;
-  const bodyBuf = Buffer.from(JSON.stringify(payload || {}), 'utf8');
-  return new Promise((resolve) => {
-    const req = transport.request(
-      {
-        hostname: urlObj.hostname === 'localhost' ? '127.0.0.1' : urlObj.hostname,
-        port: urlObj.port || (isHttps ? 443 : 80),
-        path: urlObj.pathname,
-        method: 'POST',
-        rejectUnauthorized: false,
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-codeium-csrf-token': csrf,
-          'Content-Length': bodyBuf.length
-        },
-        timeout: timeoutMs
-      },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8').trim();
-          if (res.statusCode < 200 || res.statusCode >= 300) {
-            return resolve({ error: `HTTP ${res.statusCode}` });
-          }
-          try {
-            resolve(raw ? JSON.parse(raw) : {});
-          } catch {
-            resolve({ error: 'Invalid JSON' });
-          }
-        });
-      }
-    );
-    req.on('timeout', () => { req.destroy(); resolve({ error: 'timeout' }); });
-    req.on('error', (err) => resolve({ error: err.message }));
-    req.write(bodyBuf);
-    req.end();
-  });
-}
-
-function parseQuotaGroups(res) {
-  if (!res || typeof res !== 'object' || res.error) return null;
-  const root = (res.response && typeof res.response === 'object') ? res.response : (res.quotaSummary || res.summary || res);
-  const rawGroups = root.groups || root.modelGroups || root.quotaGroups || [];
-  if (!Array.isArray(rawGroups) || rawGroups.length === 0) return null;
-  const groups = [];
-  for (const g of rawGroups) {
-    const label = String(g.displayName || g.label || g.name || g.groupName || 'Model');
-    const rawBuckets = g.buckets || g.quotaWindows || g.windows || [];
-    const buckets = [];
-    for (const b of rawBuckets) {
-      const frac = typeof b.remainingFraction === 'number'
-        ? b.remainingFraction
-        : (typeof b.remainingPct === 'number' ? b.remainingPct / 100
-          : (typeof b.usedFraction === 'number' ? 1 - b.usedFraction
-            : (typeof b.usedPct === 'number' ? 1 - b.usedPct / 100 : null)));
-      if (frac === null || !Number.isFinite(frac)) continue;
-      const remPct = Math.round(Math.max(0, Math.min(1, frac)) * 1000) / 10;
-      const hint = `${b.window || ''} ${b.windowKind || ''} ${b.bucketId || ''} ${b.displayName || ''} ${b.label || ''}`;
-      const durSec = Number(b.windowDurationSeconds || b.durationSeconds || 0);
-      const kind = durSec > 86400 || /week|7\s*-?\s*d|168h/i.test(hint) ? 'weekly' : '5h';
-      buckets.push({
-        windowKind: kind,
-        remainingPct: remPct,
-        usedPct: Math.round((100 - remPct) * 10) / 10,
-        resetTime: b.resetTime || b.resetAt || ''
-      });
-    }
-    if (buckets.length > 0) {
-      groups.push({ label, buckets });
-    }
-  }
-  return groups.length > 0 ? { groups, fetchedAt: Date.now() } : null;
-}
-
-function mapWeatherCode(code) {
-  const c = Number(code);
-  if (c === 0) return { text: '晴朗', icon: '☀️' };
-  if (c <= 3) return { text: '多云', icon: '⛅' };
-  if (c === 45 || c === 48) return { text: '有雾', icon: '🌫️' };
-  if (c >= 51 && c <= 57) return { text: '毛毛雨', icon: '🌦️' };
-  if (c >= 61 && c <= 67) return { text: '下雨', icon: '🌧️' };
-  if (c >= 71 && c <= 77) return { text: '下雪', icon: '❄️' };
-  if (c >= 80 && c <= 82) return { text: '阵雨', icon: '🌦️' };
-  if (c >= 95) return { text: '雷阵雨', icon: '⛈️' };
-  return { text: '阴天', icon: '☁️' };
-}
-
-function isAllowedOrigin(origin) {
-  if (!origin) return true;
-  return (
-    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin) ||
-    /^plugin:\/\/agy-dsh-pet--[a-z0-9_-]+$/i.test(origin)
-  );
-}
-
-function corsHeaders(req) {
-  const origin = req && req.headers ? req.headers.origin : '';
-  const headers = { 'Vary': 'Origin' };
-  if (origin && isAllowedOrigin(origin)) {
-    headers['Access-Control-Allow-Origin'] = origin;
-  }
-  return headers;
-}
-
-function sendJson(req, res, status, obj) {
+function _sendJson(req, res, status, obj, extraCors = {}) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    ...corsHeaders(req)
+    ...extraCors
   });
   res.end(body);
 }
@@ -429,19 +76,31 @@ function readRequestBody(req, maxBytes = 256 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let tooLarge = false;
     req.on('data', (c) => {
+      if (tooLarge) return;
       total += c.length;
       if (total > maxBytes) {
-        reject(new Error('Body too large'));
-        req.destroy();
+        tooLarge = true;
+        req.resume();
+        const err = new Error('Body too large');
+        err.status = 413;
+        reject(err);
         return;
       }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (tooLarge) return;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); } catch { reject(new Error('Invalid JSON')); }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        const err = new Error('Invalid JSON');
+        err.status = 400;
+        reject(err);
+      }
     });
     req.on('error', reject);
   });
@@ -458,12 +117,14 @@ class AgyDshPetServer {
       process.env.ANTIGRAVITY_SIDECAR_WEB_TOKEN ||
       '';
     this.config = normalizeConfig(readJsonSafe(CONFIG_PATH));
+    this.configVersion = 1;
     if (!fs.existsSync(CONFIG_PATH)) {
       writeJsonAtomic(CONFIG_PATH, this.config);
     }
 
     this.server = null;
     this.sseClients = new Set();
+    this.allowedHostOrigins = new Set();
     this.embedState = {
       mounted: false,
       cdpPort: null,
@@ -473,6 +134,7 @@ class AgyDshPetServer {
     this.manualStopped = false;
     this.mountInFlight = null;
     this.mountGuardTimer = null;
+    this.lastMountCheckAt = 0;
     this.packCache = new Map();
     this.inFlightPacks = new Map();
     this.catalogCache = null;
@@ -481,28 +143,38 @@ class AgyDshPetServer {
       lsConnected: false,
       workStatus: 'idle', // 'idle' | 'thinking' | 'working' | 'waiting' | 'done'
       activeTitle: '',
+      activeConversationId: '',
       waitingProject: '',
       waitingReason: '',
       runningCount: 0,
       quota: null,
+      tokenSpeed: createEmptyTokenSpeed(),
       updatedAt: 0
     };
     this.lastActiveTitle = '';
+    this.lastActiveConvId = '';
+    this.tokenTracker = new TokenSpeedTracker({ resolveSafeCachePath, maxTracks: 16 });
+    this.tokenFlushTimer = null;
     this.doneUntilMs = 0;
     this.doneResetTimer = null;
     this.telemetryPolling = false;
 
-    this.petRuntimeStates = {};
     this.weatherCache = null;
     this.inFlightAssets = new Map();
+    this.lastHookEvent = null;
+    this.lastHookErrorAt = 0;
+    this.lastHookSessionAt = 0;
+    this.hookTracker = new HookTurnTracker();
+    this.customQuotesStore = new CustomQuotesStore(DATA_DIR);
+    this.lowQuotaPools = new Set();
 
     this.telemetryTimer = null;
     this.quotaTimer = null;
-    this.todoTimer = null;
-    this.remindedTodos = new Map();
+    this.quotesTimer = null;
   }
 
   saveConfig() {
+    this.configVersion += 1;
     writeJsonAtomic(CONFIG_PATH, this.config);
     this.broadcast('config', this.config);
   }
@@ -533,7 +205,7 @@ class AgyDshPetServer {
             ? fromPath[1]
             : String(it.id || it.slug || it.dir || '').replace(/^pets\//, '').replace(/-pet$/i, '');
           const rawName = String(it.name || it.title || slug || '');
-          const name = slug === 'gemini' ? 'Gemini 猫耳娘' : rawName;
+          const name = slug === 'gemini' ? '墨璃（Gemini 猫耳娘）' : rawName;
           return {
             id: slug,
             name,
@@ -569,12 +241,21 @@ class AgyDshPetServer {
       const animations = rawAnims.map((a) => {
         const ss = a.spritesheet || {};
         const audioRel = (a.sources && a.sources.audio) || (a.audio && a.audio.file) || '';
+        const id = String(a.id || a.name);
+        let moving = Array.isArray(a.moving) ? a.moving : [];
+        if (moving.length === 0) {
+          if (id === '原地左转奔跑') {
+            moving = clean === 'gemini' ? [[34, 67, 2.2]] : [[26, 68, 2.0]];
+          } else if (id === '螃蟹走路') {
+            moving = [[22, 90, 1.0]];
+          }
+        }
         return {
-          id: String(a.id || a.name),
+          id,
           name: String(a.name || a.id),
           category: String(a.category || '日常'),
           facing: a.facing === 'right' ? 'right' : 'left',
-          moving: Array.isArray(a.moving) ? a.moving : [],
+          moving,
           webp: (a.sources && a.sources.webp) || `spritesheet/${a.id}.webp`,
           audio: audioRel,
           frameWidth: Number(ss.frameWidth) || 640,
@@ -587,14 +268,49 @@ class AgyDshPetServer {
       });
 
       const byCat = (...cats) => animations.filter((a) => cats.includes(a.category)).map((a) => a.id);
-      const findLike = (...keys) => animations.find((a) => keys.some((k) => a.id.includes(k)))?.id || '';
+      const textOf = (a) => `${a.id} ${a.name}`;
+      const findLike = (...keys) => {
+        for (const k of keys) {
+          const hit = animations.find((a) => textOf(a).includes(k));
+          if (hit) return hit.id;
+        }
+        return '';
+      };
+      const findLikeExcluding = (keys, excludeRe) => {
+        for (const k of keys) {
+          const hit = animations.find((a) => {
+            const t = textOf(a);
+            return t.includes(k) && (!excludeRe || !excludeRe.test(t));
+          });
+          if (hit) return hit.id;
+        }
+        return '';
+      };
 
-      const idlePool = byCat('待机').filter((id) => !id.includes('沉眠') && !id.includes('小憩'));
+      const SLEEP_IDLE_EXCLUDE_RE = /沉眠|小憩|睡觉|熟睡|睡眠|睡着|打瞌睡/;
+      const idlePool = animations
+        .filter((a) => a.category === '待机' && !SLEEP_IDLE_EXCLUDE_RE.test(textOf(a)))
+        .map((a) => a.id);
       const defaultIdle = idlePool.length > 0 ? idlePool : (findLike('待机') ? [findLike('待机')] : animations.slice(0, 1).map((a) => a.id));
 
-      const sleepStart = findLike('打瞌睡', '睡觉-开始');
-      const sleepLoop = findLike('沉眠', '小憩', '睡觉-循环');
-      const sleepEnd = findLike('哈欠', '伸懒腰', '睡觉-起来');
+      const sleepStart = findLikeExcluding(['睡觉-开始', '入睡', '沙发打瞌睡', '打瞌睡'], /惊醒|醒/);
+      const sleepLoop =
+        findLikeExcluding(
+          ['沉眠', '小憩', '睡觉-循环', '熟睡', '安睡', '睡着', '睡眠', '趴睡', '午睡', '打呼'],
+          /惊醒|开始|起来/
+        ) || findLikeExcluding(['睡觉'], /开始|起来|惊醒|醒/);
+      const sleepEnd = findLike('睡觉-起来', '超大伸懒腰', '伸懒腰', '哈欠', '醒来', '起床');
+      const sleepLoopId = sleepLoop || sleepStart;
+      const sleepLoopAnim = sleepLoopId ? animations.find((a) => a.id === sleepLoopId) : null;
+      const sleepLoopRange =
+        sleepLoopAnim &&
+        /沉眠|小憩/.test(textOf(sleepLoopAnim)) &&
+        sleepLoopAnim.frameCount >= 90
+          ? [
+              Math.round(sleepLoopAnim.frameCount * 0.325),
+              Math.round(sleepLoopAnim.frameCount * 0.533)
+            ]
+          : null;
 
       const balancePool = byCat('余额');
       const orderedBalance = [
@@ -622,9 +338,24 @@ class AgyDshPetServer {
         categoriesMap[a.category].push(a.id);
       }
 
+      const nonRoamCats = new Set(['拖拽', '点击回应', '工作状态', '余额', '情绪反应']);
+      const hasValidMoving = (mv) =>
+        Array.isArray(mv) &&
+        mv.some((seg) => Array.isArray(seg) && seg.length >= 2 && Number(seg[1]) >= Number(seg[0]) && (seg[2] === undefined || Number(seg[2]) > 0));
+      const allMoveCandidates = animations
+        .filter((a) => {
+          if (/360度旋转|原地旋转/.test(`${a.id} ${a.name}`)) return false;
+          if (nonRoamCats.has(a.category)) return false;
+          if (hasValidMoving(a.moving)) return true;
+          return a.category === '移动';
+        })
+        .map((a) => a.id);
+      const directionalMoves = allMoveCandidates.filter((id) => !/原地漂浮踏步/.test(id));
+      const movePool = directionalMoves.length > 0 ? directionalMoves : allMoveCandidates;
+
       const packData = {
         id: clean,
-        name: clean === 'gemini' ? 'Gemini 猫耳娘' : (parsed.name || clean),
+        name: clean === 'gemini' ? '墨璃' : (parsed.name || clean),
         count: animations.length,
         animations,
         byId: Object.fromEntries(animations.map((a) => [a.id, a])),
@@ -634,14 +365,19 @@ class AgyDshPetServer {
           turn: byCat('转向'),
           drag: byCat('拖拽'),
           clicks: byCat('点击回应'),
-          moves: byCat('移动'),
+          moves: movePool,
           whispers: byCat('碎碎念'),
           impacts: [findLike('被吓一跳'), findLike('重力下蹲'), findLike('傲娇生气')].filter(Boolean),
           casual: byCat('玩耍', '才艺表演', '吃喝', '小动作', '日常起居', '娱乐休闲', '时节', '手工节日', '模仿动物', '魔法特效', '礼仪致意'),
           balance: orderedBalance.length > 0 ? orderedBalance : balancePool,
           work: workMap,
-          sleep: sleepStart || sleepLoop || sleepEnd
-            ? { start: sleepStart || defaultIdle[0], loop: sleepLoop || defaultIdle[0], end: sleepEnd || defaultIdle[0] }
+          sleep: (sleepLoop || sleepStart)
+            ? {
+                start: sleepStart || null,
+                loop: sleepLoopId,
+                end: sleepEnd || null,
+                loopRange: sleepLoopRange
+              }
             : null
         }
       };
@@ -657,6 +393,72 @@ class AgyDshPetServer {
     }
   }
 
+  enrichTokenSpeed(ts, conversationId) {
+    if (!ts || typeof ts !== 'object') return ts;
+    const cid = String(conversationId || ts.conversationId || this.lastActiveConvId || '').trim();
+    const info = CONV_ID_RE.test(cid) ? readConversationRealModel(cid) : null;
+    if (!info) return ts;
+    return {
+      ...ts,
+      realModel: info.realModel || ts.realModel || '',
+      displayModel: info.displayModel || ts.displayModel || '',
+      modelEnum: info.modelEnum || ts.modelEnum || '',
+      shortEnum: info.shortEnum || ts.shortEnum || '',
+      model: ts.model || info.displayModel || info.realModel || ''
+    };
+  }
+
+  buildStreamingTokenSpeed(conversationId, now, modelName = '') {
+    return this.enrichTokenSpeed(
+      this.tokenTracker.buildStreaming(this.telemetry.tokenSpeed, conversationId, now, modelName),
+      conversationId
+    );
+  }
+
+  beginGenTracking(conversationId, now, fromHook = false) {
+    if (this.tokenFlushTimer) {
+      clearTimeout(this.tokenFlushTimer);
+      this.tokenFlushTimer = null;
+    }
+    const cid = String(conversationId || this.lastActiveConvId || '').trim();
+    this.tokenTracker.beginTracking(cid, now, fromHook);
+  }
+
+  scheduleDelayedTokenRead(conversationId, triggerMs, streaming = false) {
+    if (this.tokenFlushTimer) clearTimeout(this.tokenFlushTimer);
+    const capturedMs = Number(triggerMs) || Date.now();
+    this.tokenFlushTimer = setTimeout(() => {
+      this.tokenFlushTimer = null;
+      if (this.updateTokenSpeedFromTranscript(conversationId, capturedMs, { fromHook: true, streaming })) {
+        this.broadcast('telemetry', this.telemetry);
+      }
+    }, 650);
+    this.tokenFlushTimer.unref?.();
+  }
+
+  updateTokenSpeedFromTranscript(conversationId, now, opts = {}) {
+    const cid = String(conversationId || this.lastActiveConvId || '').trim();
+    const res = this.tokenTracker.updateFromTranscript(this.telemetry.tokenSpeed, cid, now, opts);
+    if (res.updated) {
+      this.telemetry.tokenSpeed = this.enrichTokenSpeed(res.tokenSpeed, cid);
+      return true;
+    }
+    return false;
+  }
+
+  finishStreamingTokenSpeed(conversationId, now, fromHook = false) {
+    const cid = String(conversationId || this.lastActiveConvId || '').trim();
+    const updated = cid
+      ? this.updateTokenSpeedFromTranscript(cid, now, { fromHook, streaming: false })
+      : false;
+    if (!updated && cid) this.scheduleDelayedTokenRead(cid, now, false);
+    if (!updated && this.telemetry.tokenSpeed.streaming) {
+      this.telemetry.tokenSpeed = { ...this.telemetry.tokenSpeed, streaming: false, updatedAt: now };
+      return { updated: false, changed: true };
+    }
+    return { updated, changed: updated };
+  }
+
   async pollTelemetry() {
     if (this.telemetryPolling) return;
     this.telemetryPolling = true;
@@ -670,25 +472,30 @@ class AgyDshPetServer {
         const entries = Array.isArray(summaries) ? summaries : Object.entries(summaries).map(([id, v]) => ({ id, ...v }));
         let runningCount = 0;
         let activeTitle = '';
+        let activeConvId = '';
         let waitingProject = '';
         let waitingReason = '';
 
         for (const item of entries) {
           if (!item || typeof item !== 'object') continue;
           const st = String(item.status || '');
+          const itemId = String(item.id || item.cascadeId || item.trajectoryId || '').trim();
           const ws = Array.isArray(item.waitingSteps) ? item.waitingSteps : [];
           if (ws.length > 0) {
             waitingProject = String(item.summary || item.title || '当前任务').slice(0, 28);
             waitingReason = String((ws[0] && (ws[0].type || ws[0].stepType || '待确认')) || '请求确认');
+            if (!activeConvId && CONV_ID_RE.test(itemId)) activeConvId = itemId;
           }
           if (st === 'CASCADE_RUN_STATUS_RUNNING' || st === 'RUNNING') {
             runningCount += 1;
             if (!activeTitle) activeTitle = String(item.summary || item.title || '思考中').slice(0, 28);
+            if (!activeConvId && CONV_ID_RE.test(itemId)) activeConvId = itemId;
           }
         }
 
         if (activeTitle) this.lastActiveTitle = activeTitle;
         else if (waitingProject) this.lastActiveTitle = waitingProject;
+        if (activeConvId) this.lastActiveConvId = activeConvId;
 
         const now = Date.now();
         let nextStatus = 'idle';
@@ -708,20 +515,39 @@ class AgyDshPetServer {
           this.doneUntilMs = 0;
         }
 
+        let speedChanged = false;
+        const targetConvId = activeConvId || this.lastActiveConvId;
+        if (nextStatus === 'thinking' && prevStatus !== 'thinking' && prevStatus !== 'working') {
+          if (targetConvId) {
+            this.beginGenTracking(targetConvId, now, false);
+          }
+          this.telemetry.tokenSpeed = this.buildStreamingTokenSpeed(targetConvId, now);
+          speedChanged = true;
+        } else if (nextStatus === 'thinking' && targetConvId) {
+          if (this.updateTokenSpeedFromTranscript(targetConvId, now, { streaming: true })) {
+            speedChanged = true;
+          }
+        } else if (nextStatus !== 'thinking' && prevStatus === 'thinking') {
+          if (this.finishStreamingTokenSpeed(targetConvId, now, false).changed) {
+            speedChanged = true;
+          }
+        }
+
         this.telemetry.workStatus = nextStatus;
         this.telemetry.runningCount = runningCount;
         this.telemetry.activeTitle = activeTitle || (nextStatus === 'done' ? this.lastActiveTitle : '');
+        this.telemetry.activeConversationId = targetConvId || '';
         this.telemetry.waitingProject = waitingProject;
         this.telemetry.waitingReason = waitingReason;
         this.telemetry.updatedAt = now;
 
-        if (nextStatus !== prevStatus || waitingProject !== prevWaiting) {
+        if (nextStatus !== prevStatus || waitingProject !== prevWaiting || speedChanged) {
           this.broadcast('telemetry', this.telemetry);
           if (nextStatus === 'waiting' && this.config.notifications.enabled && this.config.notifications.onWaiting) {
             this.broadcast('command', {
               action: 'notify',
               title: `🐾 ${waitingProject || 'Antigravity'} 等待确认`,
-              body: `需要主人确认啦：${waitingReason}`
+              body: `需要铲屎官确认啦：${waitingReason}`
             });
           } else if (nextStatus === 'done') {
             if (this.config.notifications.enabled && this.config.notifications.onTurnDone) {
@@ -753,7 +579,8 @@ class AgyDshPetServer {
     }
   }
 
-  async pollQuota(force = false) {
+  async pollQuota(force = false, opts = {}) {
+    this.lastRefilledPools = [];
     if (!force && this.telemetry.quota && Date.now() - this.telemetry.quota.fetchedAt < 45000) {
       return this.telemetry.quota;
     }
@@ -762,7 +589,25 @@ class AgyDshPetServer {
     if (parsed) {
       this.telemetry.quota = parsed;
       this.telemetry.lsConnected = true;
+      const refilled = [];
+      for (const g of parsed.groups || []) {
+        for (const b of g.buckets || []) {
+          const key = `${g.label || 'Model'}:${b.windowKind || '5h'}`;
+          const pct = Number(b.remainingPct);
+          if (!Number.isFinite(pct)) continue;
+          if (pct < 25) {
+            this.lowQuotaPools.add(key);
+          } else if (pct >= 90 && this.lowQuotaPools.has(key)) {
+            this.lowQuotaPools.delete(key);
+            refilled.push({ label: g.label || 'Model', windowKind: b.windowKind || '5h', remainingPct: pct });
+          }
+        }
+      }
+      this.lastRefilledPools = refilled;
       this.broadcast('telemetry', this.telemetry);
+      if (refilled.length > 0 && !opts.suppressHypeBroadcast) {
+        this.broadcast('command', { action: 'reset-hype', refilled });
+      }
     }
     return this.telemetry.quota;
   }
@@ -772,85 +617,9 @@ class AgyDshPetServer {
     if (this.weatherCache && this.weatherCache.query === targetCity && Date.now() - this.weatherCache.ts < 10 * 60 * 1000) {
       return this.weatherCache.data;
     }
-    let lat = null;
-    let lon = null;
-    let city = targetCity;
-
-    if (targetCity) {
-      const geoBuf = await httpGetBuffer(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(targetCity)}&count=1&language=zh&format=json`,
-        10000
-      );
-      const geo = JSON.parse(geoBuf.toString('utf8'));
-      const first = geo.results && geo.results[0];
-      if (!first) throw new Error(`找不到城市「${targetCity}」`);
-      lat = first.latitude;
-      lon = first.longitude;
-      city = first.name || targetCity;
-    } else {
-      const ipBuf = await httpGetBuffer('https://ipwho.is/', 10000);
-      const ip = JSON.parse(ipBuf.toString('utf8'));
-      if (ip && ip.success !== false && typeof ip.latitude === 'number') {
-        lat = ip.latitude;
-        lon = ip.longitude;
-        city = ip.city || ip.region || '当前位置';
-      } else {
-        throw new Error('自动定位失败，请在设置里填一下城市名');
-      }
-    }
-
-    const wBuf = await httpGetBuffer(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&timezone=auto`,
-      10000
-    );
-    const w = JSON.parse(wBuf.toString('utf8'));
-    const cur = w.current || {};
-    const mapped = mapWeatherCode(cur.weather_code);
-    const data = {
-      city,
-      temp: cur.temperature_2m,
-      feelsLike: cur.apparent_temperature,
-      humidity: cur.relative_humidity_2m,
-      windSpeed: cur.wind_speed_10m,
-      weatherText: mapped.text,
-      icon: mapped.icon,
-      fetchedAt: Date.now()
-    };
+    const data = await fetchWeatherData(targetCity, httpGetBuffer);
     this.weatherCache = { query: targetCity, ts: Date.now(), data };
     return data;
-  }
-
-  checkTodoReminders() {
-    const now = Date.now();
-    for (const td of this.config.todos) {
-      if (td.done || !td.dueAt) continue;
-      const dueMs = Date.parse(td.dueAt);
-      if (!Number.isFinite(dueMs)) continue;
-      const diffMin = (dueMs - now) / 60000;
-      let intervalMs = 0;
-      let prefix = '';
-      if (diffMin <= 0) {
-        intervalMs = 3 * 60 * 1000;
-        prefix = '⏰ 已到期';
-      } else if (diffMin <= 15) {
-        intervalMs = 5 * 60 * 1000;
-        prefix = `⏳ 还有 ${Math.ceil(diffMin)} 分钟`;
-      } else if (diffMin <= 60) {
-        intervalMs = 15 * 60 * 1000;
-        prefix = `📌 还有 ${Math.ceil(diffMin)} 分钟`;
-      }
-      if (intervalMs > 0) {
-        const last = this.remindedTodos.get(td.id) || 0;
-        if (now - last >= intervalMs) {
-          this.remindedTodos.set(td.id, now);
-          this.broadcast('command', {
-            action: 'say',
-            text: `${prefix}：${td.text}`,
-            kind: 'todo'
-          });
-        }
-      }
-    }
   }
 
   isDesktopRunning() {
@@ -869,11 +638,22 @@ class AgyDshPetServer {
       const res = await mountInAntigravity({
         serverUrl: `http://${BIND_HOST}:${this.port}`,
         token: this.token || '',
-        buildId: OVERLAY_BUILD_ID
+        buildId: OVERLAY_BUILD_ID,
+        onOriginsDiscovered: (origins) => {
+          for (const o of origins || []) {
+            if (o) this.allowedHostOrigins.add(String(o).toLowerCase());
+          }
+        }
       });
+      if (Array.isArray(res.mountedOrigins)) {
+        for (const o of res.mountedOrigins) {
+          if (o) this.allowedHostOrigins.add(String(o).toLowerCase());
+        }
+      }
       if (this.manualStopped && !isManual) {
         return { ok: false, running: false, mode: 'embedded', skipped: true };
       }
+      this.lastMountCheckAt = Date.now();
       this.embedState = {
         mounted: Boolean(res.ok),
         cdpPort: res.cdpPort || null,
@@ -907,7 +687,7 @@ class AgyDshPetServer {
     }
     const wasMounted = this.embedState.mounted;
     this.broadcast('command', { action: 'shutdown' });
-    await unmountFromAntigravity();
+    await unmountFromAntigravity(`http://${BIND_HOST}:${this.port}`);
     this.embedState.mounted = false;
     this.embedState.mountedCount = 0;
     if (wasMounted) {
@@ -920,7 +700,7 @@ class AgyDshPetServer {
     return {
       ok: true,
       pluginId: PLUGIN_ID,
-      version: '1.2.3',
+      version: '1.3.0',
       port: this.port,
       desktop: {
         mode: 'embedded',
@@ -930,28 +710,55 @@ class AgyDshPetServer {
         visible: this.config.desktopVisible,
         lastError: this.embedState.lastError
       },
+      configVersion: this.configVersion,
       config: this.config,
       telemetry: this.telemetry,
-      petStates: this.petRuntimeStates
+      lastHookEvent: this.lastHookEvent,
+      customQuotes: this.customQuotesStore.load(),
+      customQuotesPath: this.customQuotesStore.filePath
     };
   }
 
-  checkAuth(req, method) {
+  isAllowedOrigin(origin) {
+    if (!origin) return true;
+    const o = String(origin).toLowerCase();
+    if (isSelfOrigin(o, this.port)) return true;
+    if (this.allowedHostOrigins.has(o)) return true;
+    return false;
+  }
+
+  corsHeaders(req) {
+    const origin = req && req.headers ? req.headers.origin : '';
+    const headers = { 'Vary': 'Origin' };
+    if (origin && this.isAllowedOrigin(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin;
+    }
+    return headers;
+  }
+
+  replyJson(req, res, status, obj) {
+    return _sendJson(req, res, status, obj, this.corsHeaders(req));
+  }
+
+  checkAuth(req, method, urlObj) {
     const origin = req.headers.origin || '';
-    if (origin && !isAllowedOrigin(origin)) return false;
+    if (origin && !this.isAllowedOrigin(origin)) return false;
     if (!this.token) return true;
-    // Require token on state-mutating requests when token is configured (except same-origin browser/local Electron requests carrying header)
-    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+    const pathname = urlObj ? urlObj.pathname : '/';
+    if (method === 'OPTIONS') return true;
+    // Allow public UI, stylesheet, healthz/health, and static sprite assets (still protected by Origin allowlist above)
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      (pathname === '/healthz' || pathname === '/health' || pathname === '/' || pathname === '/ui.html' || pathname === '/ui.css' || pathname.startsWith('/assets/pet/'))
+    ) {
+      return true;
+    }
     const hdr = String(req.headers['x-sidecar-token'] || '').trim();
     if (hdr && hdr === this.token) return true;
-    // Allow same-origin UI fetch when origin matches our loopback port or our own Antigravity Sidecar plugin:// origin
-    if (
-      origin === `http://${BIND_HOST}:${this.port}` ||
-      origin === `http://localhost:${this.port}` ||
-      /^plugin:\/\/agy-dsh-pet--[a-z0-9_-]+$/i.test(origin)
-    ) return true;
-    // Allow local loopback script/CLI with no Origin header
-    if (!origin) return true;
+    const qTok = urlObj ? String(urlObj.searchParams.get('token') || '').trim() : '';
+    if (qTok && qTok === this.token) return true;
+    // Allow own Sidecar UI origin without duplicate header (e.g., same-origin EventSource)
+    if (isSelfOrigin(origin, this.port)) return true;
     return false;
   }
 
@@ -961,13 +768,13 @@ class AgyDshPetServer {
     const method = (req.method || 'GET').toUpperCase();
 
     if (method === 'OPTIONS') {
-      if (req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+      if (req.headers.origin && !this.isAllowedOrigin(req.headers.origin)) {
         res.writeHead(403);
         res.end();
         return;
       }
       res.writeHead(204, {
-        ...corsHeaders(req),
+        ...this.corsHeaders(req),
         'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type,X-Sidecar-Token'
       });
@@ -975,60 +782,98 @@ class AgyDshPetServer {
       return;
     }
 
-    if (!this.checkAuth(req, method)) {
-      return sendJson(req, res, 403, { error: 'Forbidden origin or token' });
+    if (!this.checkAuth(req, method, urlObj)) {
+      return this.replyJson(req, res, 403, { error: 'Forbidden origin or token' });
     }
 
-    if (p === '/healthz') {
-      return sendJson(req, res, 200, { ok: true, pluginId: PLUGIN_ID, pid: process.pid, desktopRunning: this.isDesktopRunning() });
+    if (p === '/healthz' || p === '/health') {
+      return this.replyJson(req, res, 200, { ok: true, pluginId: PLUGIN_ID, pid: process.pid, desktopRunning: this.isDesktopRunning() });
+    }
+
+    if (p === '/ui.css' && (method === 'GET' || method === 'HEAD')) {
+      const css = await readStaticTextCached(UI_CSS_PATH);
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(method === 'HEAD' ? '' : css);
+      return;
     }
 
     if (p === '/' || p === '/ui.html') {
-      const html = fs.readFileSync(UI_HTML_PATH, 'utf8');
-      const boot = `<script>window.__AGY_PET_BOOT__=${JSON.stringify({
+      const html = await readStaticTextCached(UI_HTML_PATH);
+      const safeBootJson = JSON.stringify({
         apiBase: '',
         token: this.token || ''
-      })};</script>`;
+      }).replace(/</g, '\\u003c');
+      const boot = `<script>window.__AGY_PET_BOOT__=${safeBootJson};</script>`;
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(html.replace('<!--__BOOT__-->', boot));
       return;
     }
 
     if (p === '/api/events' && method === 'GET') {
+      // Sweep dead streams first; reject overflow with 503 instead of kicking active windows into reconnect loops
+      const MAX_SSE_CLIENTS = 12;
+      for (const client of this.sseClients) {
+        if (client.writableEnded || client.destroyed) this.sseClients.delete(client);
+      }
+      if (this.sseClients.size >= MAX_SSE_CLIENTS) {
+        res.writeHead(503, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Retry-After': '5',
+          ...this.corsHeaders(req)
+        });
+        res.end(JSON.stringify({ error: 'Too many SSE clients' }));
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         'Connection': 'keep-alive',
-        ...corsHeaders(req)
+        ...this.corsHeaders(req)
       });
       res.write(`event: init\ndata: ${JSON.stringify(this.getPublicState())}\n\n`);
       this.sseClients.add(res);
-      const hb = setInterval(() => {
-        try { res.write(': ping\n\n'); } catch { clearInterval(hb); }
-      }, 20000);
-      req.on('close', () => {
+      let closed = false;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
         clearInterval(hb);
         this.sseClients.delete(res);
-      });
+      };
+      const hb = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          cleanup();
+        }
+      }, 20000);
+      hb.unref?.();
+      req.on('close', cleanup);
+      req.on('aborted', cleanup);
+      res.on('close', cleanup);
       return;
     }
 
     if (p === '/api/state' && method === 'GET') {
-      return sendJson(req, res, 200, this.getPublicState());
+      return this.replyJson(req, res, 200, this.getPublicState());
     }
 
     if (p === '/api/catalog' && method === 'GET') {
       const items = await this.getCatalog();
-      return sendJson(req, res, 200, { ok: true, items });
+      return this.replyJson(req, res, 200, { ok: true, items });
     }
 
     if (p.startsWith('/api/pack/') && method === 'GET') {
-      const packId = decodeURIComponent(p.slice('/api/pack/'.length)).split('/')[0];
+      let packId;
+      try {
+        packId = decodeURIComponent(p.slice('/api/pack/'.length)).split('/')[0];
+      } catch {
+        return this.replyJson(req, res, 400, { error: 'Malformed pack id' });
+      }
       if (!SAFE_ID_RE.test(packId)) {
-        return sendJson(req, res, 400, { error: 'Invalid pack id' });
+        return this.replyJson(req, res, 400, { error: 'Invalid pack id' });
       }
       const data = await this.getPackActions(packId);
-      return sendJson(req, res, 200, { ok: true, pack: data });
+      return this.replyJson(req, res, 200, { ok: true, pack: data });
     }
 
     // Strict path-traversal-proof asset proxy: /assets/pet/<pack>/<subpath...>
@@ -1037,16 +882,16 @@ class AgyDshPetServer {
       try {
         decodedSegs = p.slice('/assets/pet/'.length).split('/').filter(Boolean).map((s) => decodeURIComponent(s));
       } catch {
-        return sendJson(req, res, 400, { error: 'Malformed URL encoding' });
+        return this.replyJson(req, res, 400, { error: 'Malformed URL encoding' });
       }
       const packId = decodedSegs[0] || '';
       const subParts = decodedSegs.slice(1);
       if (!SAFE_ID_RE.test(packId) || subParts.length === 0 || subParts.length > 3) {
-        return sendJson(req, res, 400, { error: 'Invalid asset path' });
+        return this.replyJson(req, res, 400, { error: 'Invalid asset path' });
       }
       for (const seg of subParts) {
         if (!seg || seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\') || seg.includes('\0')) {
-          return sendJson(req, res, 400, { error: 'Invalid path segment' });
+          return this.replyJson(req, res, 400, { error: 'Invalid path segment' });
         }
       }
       // Verify resolved cache path stays strictly inside <CACHE_DIR>/pets/<packId>/
@@ -1054,7 +899,7 @@ class AgyDshPetServer {
         const packRoot = resolveSafeCachePath(CACHE_DIR, ['pets', packId]);
         resolveSafeCachePath(packRoot, subParts);
       } catch {
-        return sendJson(req, res, 400, { error: 'Path traversal blocked' });
+        return this.replyJson(req, res, 400, { error: 'Path traversal blocked' });
       }
 
       const rel = `pets/${packId}/${subParts.join('/')}`;
@@ -1087,7 +932,7 @@ class AgyDshPetServer {
         'Content-Type': mimeMap[ext] || 'application/octet-stream',
         'Content-Length': buf.length,
         'Cache-Control': 'public, max-age=86400',
-        ...corsHeaders(req)
+        ...this.corsHeaders(req)
       });
       res.end(buf);
       return;
@@ -1104,18 +949,21 @@ class AgyDshPetServer {
       };
       this.config = normalizeConfig(merged);
       this.saveConfig();
-      return sendJson(req, res, 200, { ok: true, config: this.config });
+      return this.replyJson(req, res, 200, { ok: true, config: this.config });
     }
 
     if (p === '/api/pets/add' && method === 'POST') {
       const body = await readRequestBody(req);
       if (this.config.pets.length >= 6) {
-        return sendJson(req, res, 400, { error: '最多同时养 6 只桌宠' });
+        return this.replyJson(req, res, 400, { error: '最多同时养 6 只桌宠' });
       }
       const pack = String(body.pack || 'gemini').replace(/[^a-zA-Z0-9_-]/g, '') || 'gemini';
       const catalog = await this.getCatalog();
+      if (this.config.pets.length >= 6) {
+        return this.replyJson(req, res, 400, { error: '最多同时养 6 只桌宠' });
+      }
       const hit = catalog.find((c) => c.id === pack);
-      const defaultName = pack === 'gemini' ? 'Gemini 猫耳娘' : (hit ? hit.name : pack);
+      const defaultName = pack === 'gemini' ? '墨璃' : (hit ? hit.name : pack);
       const newPet = normalizePet({
         id: `pet-${randomSuffix()}`,
         name: body.name || defaultName,
@@ -1127,39 +975,189 @@ class AgyDshPetServer {
       }, this.config.pets.length);
       this.config.pets.push(newPet);
       this.saveConfig();
-      return sendJson(req, res, 200, { ok: true, pet: newPet, config: this.config });
+      return this.replyJson(req, res, 200, { ok: true, pet: newPet, config: this.config });
     }
 
     if (p === '/api/pets/update' && method === 'POST') {
       const body = await readRequestBody(req);
       const id = String(body.id || '');
       const idx = this.config.pets.findIndex((x) => x.id === id);
-      if (idx === -1) return sendJson(req, res, 404, { error: 'Pet not found' });
+      if (idx === -1) return this.replyJson(req, res, 404, { error: 'Pet not found' });
       this.config.pets[idx] = normalizePet({ ...this.config.pets[idx], ...body, id }, idx);
       this.saveConfig();
-      return sendJson(req, res, 200, { ok: true, pet: this.config.pets[idx], config: this.config });
+      return this.replyJson(req, res, 200, { ok: true, pet: this.config.pets[idx], config: this.config });
     }
 
     if (p === '/api/pets/remove' && method === 'POST') {
       const body = await readRequestBody(req);
       const id = String(body.id || '');
       if (this.config.pets.length <= 1) {
-        return sendJson(req, res, 400, { error: '至少保留一只桌宠' });
+        return this.replyJson(req, res, 400, { error: '至少保留一只桌宠' });
       }
       const next = this.config.pets.filter((x) => x.id !== id);
-      if (next.length === this.config.pets.length) return sendJson(req, res, 404, { error: 'Pet not found' });
+      if (next.length === this.config.pets.length) return this.replyJson(req, res, 404, { error: 'Pet not found' });
       this.config.pets = next;
-      delete this.petRuntimeStates[id];
       this.saveConfig();
-      return sendJson(req, res, 200, { ok: true, config: this.config });
+      return this.replyJson(req, res, 200, { ok: true, config: this.config });
     }
 
-    if (p === '/api/pet-runtime' && method === 'POST') {
+    if (p === '/api/event' && method === 'POST') {
       const body = await readRequestBody(req);
-      if (body && body.id) {
-        this.petRuntimeStates[body.id] = { ...body, updatedAt: Date.now() };
+      const now = Date.now();
+      const type = String(body.type || '').trim().slice(0, 48);
+      const toolName = String(body.toolName || '').trim().slice(0, 64);
+      const error = String(body.error || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      const terminationReason = String(body.terminationReason || '').trim().slice(0, 64);
+      const conversationId = String(body.conversationId || '').trim().slice(0, 64);
+      const modelName = String(body.modelName || '').trim().slice(0, 64);
+      if (!type) return this.replyJson(req, res, 400, { error: 'Missing event type' });
+
+      if (CONV_ID_RE.test(conversationId)) {
+        this.lastActiveConvId = conversationId;
       }
-      return sendJson(req, res, 200, { ok: true });
+
+      this.lastHookEvent = { type, toolName, error, terminationReason, conversationId, at: now };
+      let triggered = '';
+      const cid = CONV_ID_RE.test(conversationId) ? conversationId : this.lastActiveConvId;
+      const readCumulativeTokens = () => {
+        const ts = this.telemetry.tokenSpeed;
+        if (ts && (!cid || ts.conversationId === cid)) {
+          const sum = (Number(ts.sessionTotalInputTokens) || 0) + (Number(ts.sessionOutputTokens) || 0);
+          if (sum > 0) return sum;
+        }
+        if (CONV_ID_RE.test(cid)) {
+          const stats = readTranscriptTokenStats(cid, resolveSafeCachePath);
+          if (stats) {
+            return (Number(stats.sessionTotalInputTokens) || 0) + (Number(stats.sessionOutputTokens) || 0);
+          }
+        }
+        return 0;
+      };
+
+      if (type === 'PreInvocation') {
+        this.beginGenTracking(cid, now, true);
+        this.telemetry.tokenSpeed = this.buildStreamingTokenSpeed(cid, now, modelName);
+        this.broadcast('telemetry', this.telemetry);
+        const tracked = this.hookTracker.onEvent({ type, toolName, error, terminationReason, conversationId: cid }, now, readCumulativeTokens());
+        this.broadcast('command', { action: 'hook-phase', phase: tracked.phase || 'thinking', toolName: '', hadError: tracked.hadError });
+        triggered = 'gen-start';
+      } else if (type === 'PreToolUse') {
+        const tracked = this.hookTracker.onEvent({ type, toolName, error, terminationReason, conversationId: cid }, now, readCumulativeTokens());
+        this.broadcast('command', {
+          action: 'hook-phase',
+          phase: tracked.phase || 'thinking',
+          toolPhase: tracked.toolPhase || 'thinking',
+          toolName,
+          hadError: tracked.hadError,
+          toolCount: tracked.toolCount
+        });
+        triggered = `tool-${tracked.phase || 'thinking'}`;
+      } else if (type === 'PostInvocation') {
+        const fin = this.finishStreamingTokenSpeed(cid, now, true);
+        this.broadcast('telemetry', this.telemetry);
+        const tracked = this.hookTracker.onEvent({ type, toolName, error, terminationReason, conversationId: cid }, now, readCumulativeTokens());
+        if (error && now - this.lastHookErrorAt >= 4500) {
+          this.lastHookErrorAt = now;
+          triggered = 'hook-error';
+          this.broadcast('command', { action: 'hook-error', toolName: toolName || 'Model', error });
+        } else {
+          triggered = fin.updated ? 'gen-measured' : (tracked.action === 'error' ? 'hook-error' : 'gen-end');
+        }
+      } else if (type === 'PostToolUse') {
+        const tracked = this.hookTracker.onEvent({ type, toolName, error, terminationReason, conversationId: cid }, now, readCumulativeTokens());
+        if (error) {
+          if (now - this.lastHookErrorAt >= 4500) {
+            this.lastHookErrorAt = now;
+            triggered = 'hook-error';
+            this.broadcast('command', { action: 'hook-error', toolName, error });
+          }
+        } else if (tracked.action === 'work-phase') {
+          this.broadcast('command', { action: 'hook-phase', phase: tracked.phase, toolName, hadError: tracked.hadError });
+          triggered = `post-${tracked.phase}`;
+        }
+      } else if (type === 'SessionStart') {
+        this.hookTracker.onEvent({ type, toolName, error, terminationReason, conversationId: cid }, now, 0);
+        if (now - this.lastHookSessionAt >= 30000) {
+          this.lastHookSessionAt = now;
+          triggered = 'hook-session-start';
+          this.broadcast('command', { action: 'hook-session-start' });
+        }
+      } else if (type === 'Stop') {
+        this.finishStreamingTokenSpeed(cid, now, true);
+        this.broadcast('telemetry', this.telemetry);
+        const tracked = this.hookTracker.onEvent({ type, toolName, error, terminationReason, conversationId: cid }, now, readCumulativeTokens());
+        if (tracked.action === 'error' && now - this.lastHookErrorAt >= 4500) {
+          this.lastHookErrorAt = now;
+          triggered = 'hook-error';
+          this.broadcast('command', { action: 'hook-error', toolName: tracked.toolName || 'Session', error: tracked.error || terminationReason });
+        } else if (tracked.action === 'turn-complete') {
+          triggered = `turn-${tracked.reward || 'done'}`;
+          this.broadcast('command', {
+            action: 'hook-turn-complete',
+            reward: tracked.reward || 'done',
+            toolCount: tracked.toolCount || 0,
+            durationMs: tracked.durationMs || 0,
+            tokenDelta: tracked.tokenDelta || 0
+          });
+        }
+      }
+
+      return this.replyJson(req, res, 200, { ok: true, type, triggered });
+    }
+
+    if (p === '/api/custom-quotes' && method === 'GET') {
+      const info = this.customQuotesStore.getInfo();
+      this.broadcast('custom-quotes', info.quotes);
+      return this.replyJson(req, res, 200, { ok: true, ...info });
+    }
+
+    if (p === '/api/token-speed' && method === 'GET') {
+      const hasQueryCid = urlObj.searchParams.has('conversationId');
+      const rawCid = String(urlObj.searchParams.get('conversationId') || '').trim();
+      if (hasQueryCid && !rawCid) {
+        return this.replyJson(req, res, 200, {
+          ok: true,
+          tokenSpeed: null,
+          latestTranscript: null,
+          realModelInfo: null
+        });
+      }
+      const cid = rawCid || String(this.lastActiveConvId || '').trim();
+      const latest = CONV_ID_RE.test(cid) ? readTranscriptTokenStats(cid, resolveSafeCachePath) : null;
+      const realModelInfo = CONV_ID_RE.test(cid) ? readConversationRealModel(cid) : null;
+      const speedSummary = CONV_ID_RE.test(cid) && typeof this.tokenTracker.getConversationSpeedSummary === 'function'
+        ? this.tokenTracker.getConversationSpeedSummary(cid)
+        : null;
+      const curTs = this.telemetry.tokenSpeed;
+      const enrichedTokenSpeed = curTs && curTs.conversationId === cid
+        ? this.enrichTokenSpeed(curTs, cid)
+        : null;
+      const enrichedLatest = latest
+        ? {
+            ...latest,
+            ...(speedSummary || {}),
+            ...(realModelInfo
+              ? {
+                  realModel: realModelInfo.realModel || '',
+                  displayModel: realModelInfo.displayModel || '',
+                  modelEnum: realModelInfo.modelEnum || '',
+                  shortEnum: realModelInfo.shortEnum || ''
+                }
+              : {})
+          }
+        : latest;
+      return this.replyJson(req, res, 200, {
+        ok: true,
+        tokenSpeed: enrichedTokenSpeed,
+        latestTranscript: enrichedLatest,
+        realModelInfo
+      });
+    }
+
+    if (p === '/api/model' && method === 'GET') {
+      const cid = String(urlObj.searchParams.get('conversationId') || this.lastActiveConvId || '').trim();
+      const info = CONV_ID_RE.test(cid) ? readConversationRealModel(cid) : null;
+      return this.replyJson(req, res, 200, { ok: true, conversationId: cid, modelInfo: info });
     }
 
     if ((p === '/api/command' || p === '/api/play' || p === '/api/say' || p === '/api/sleep' || p === '/api/wake') && method === 'POST') {
@@ -1169,81 +1167,49 @@ class AgyDshPetServer {
       if (p === '/api/say') action = 'say';
       if (p === '/api/sleep') action = 'sleep';
       if (p === '/api/wake') action = 'wake';
-      if (!action) return sendJson(req, res, 400, { error: 'Missing action' });
+      if (!action) return this.replyJson(req, res, 400, { error: 'Missing action' });
 
       if (action === 'check-balance') {
-        const q = await this.pollQuota(true);
-        this.broadcast('command', { ...body, action: 'check-balance', quota: q });
-        return sendJson(req, res, 200, { ok: true, quota: q });
+        const q = await this.pollQuota(true, { suppressHypeBroadcast: true });
+        if (Array.isArray(this.lastRefilledPools) && this.lastRefilledPools.length > 0) {
+          this.broadcast('command', { ...body, action: 'reset-hype', refilled: this.lastRefilledPools });
+        } else {
+          this.broadcast('command', { ...body, action: 'check-balance', quota: q });
+        }
+        return this.replyJson(req, res, 200, { ok: true, quota: q, refilled: this.lastRefilledPools || [] });
       }
       if (action === 'check-weather') {
         try {
           const w = await this.fetchWeather(body.city);
           this.broadcast('command', { ...body, action: 'check-weather', weather: w });
-          return sendJson(req, res, 200, { ok: true, weather: w });
+          return this.replyJson(req, res, 200, { ok: true, weather: w });
         } catch (err) {
           this.broadcast('command', { petId: body.petId, action: 'say', text: `查天气失败：${err.message}` });
-          return sendJson(req, res, 500, { ok: false, error: err.message });
+          return this.replyJson(req, res, 500, { ok: false, error: err.message });
         }
       }
 
       this.broadcast('command', { ...body, action });
-      return sendJson(req, res, 200, { ok: true, action });
+      return this.replyJson(req, res, 200, { ok: true, action });
     }
 
     if (p === '/api/weather' && method === 'GET') {
       try {
         const city = urlObj.searchParams.get('city');
         const data = await this.fetchWeather(city !== null ? city : undefined);
-        return sendJson(req, res, 200, { ok: true, weather: data });
+        return this.replyJson(req, res, 200, { ok: true, weather: data });
       } catch (err) {
-        return sendJson(req, res, 500, { ok: false, error: err.message });
+        return this.replyJson(req, res, 500, { ok: false, error: err.message });
       }
-    }
-
-    if (p === '/api/todos' && method === 'GET') {
-      return sendJson(req, res, 200, { ok: true, todos: this.config.todos });
-    }
-    if (p === '/api/todos' && method === 'POST') {
-      const body = await readRequestBody(req);
-      const text = String(body.text || '').trim().slice(0, 120);
-      if (!text) return sendJson(req, res, 400, { error: 'Missing todo text' });
-      const item = {
-        id: `td-${Date.now().toString(36)}-${randomSuffix()}`,
-        text,
-        dueAt: body.dueAt ? String(body.dueAt) : '',
-        done: false,
-        createdAt: Date.now()
-      };
-      this.config.todos.unshift(item);
-      this.saveConfig();
-      this.broadcast('command', { action: 'say', text: `📝 记好啦：${text}`, kind: 'todo' });
-      return sendJson(req, res, 200, { ok: true, todo: item, todos: this.config.todos });
-    }
-    if (p.startsWith('/api/todos/') && (method === 'PATCH' || method === 'DELETE')) {
-      const id = decodeURIComponent(p.slice('/api/todos/'.length));
-      if (method === 'DELETE') {
-        this.config.todos = this.config.todos.filter((t) => t.id !== id);
-        this.saveConfig();
-        return sendJson(req, res, 200, { ok: true, todos: this.config.todos });
-      }
-      const body = await readRequestBody(req);
-      const hit = this.config.todos.find((t) => t.id === id);
-      if (!hit) return sendJson(req, res, 404, { error: 'Todo not found' });
-      if (typeof body.done === 'boolean') hit.done = body.done;
-      if (typeof body.text === 'string' && body.text.trim()) hit.text = body.text.trim().slice(0, 120);
-      if (body.dueAt !== undefined) hit.dueAt = String(body.dueAt || '');
-      this.saveConfig();
-      return sendJson(req, res, 200, { ok: true, todo: hit, todos: this.config.todos });
     }
 
     if (p === '/api/desktop/start' && method === 'POST') {
       this.config.desktopVisible = true;
       this.saveConfig();
-      return sendJson(req, res, 200, await this.startDesktop(true));
+      return this.replyJson(req, res, 200, await this.startDesktop(true));
     }
     if (p === '/api/desktop/stop' && method === 'POST') {
-      return sendJson(req, res, 200, await this.stopDesktop());
+      return this.replyJson(req, res, 200, await this.stopDesktop());
     }
     if (p === '/api/desktop/toggle-visible' && method === 'POST') {
       this.config.desktopVisible = !this.config.desktopVisible;
@@ -1251,10 +1217,45 @@ class AgyDshPetServer {
       if (this.config.desktopVisible && (!this.isDesktopRunning() || this.manualStopped)) {
         await this.startDesktop(true);
       }
-      return sendJson(req, res, 200, { ok: true, visible: this.config.desktopVisible });
+      return this.replyJson(req, res, 200, { ok: true, visible: this.config.desktopVisible });
     }
 
-    sendJson(req, res, 404, { error: 'Not Found' });
+    if (p === '/api/doctor/scan' && method === 'GET') {
+      const report = await inspectSidecars({
+        selfPid: process.pid,
+        selfPort: this.port,
+        cdpPort: this.embedState.cdpPort || 9339
+      });
+      return this.replyJson(req, res, report.ok ? 200 : 500, report);
+    }
+
+    if (p === '/api/doctor/restart' && method === 'POST') {
+      const body = await readRequestBody(req);
+      const result = await restartSidecar({
+        pid: body.pid,
+        selfPid: process.pid,
+        cdpPort: this.embedState.cdpPort || 9339
+      });
+      const code = result.statusCode || (result.ok ? 200 : 500);
+      if (result.ok && result.selfRestart) {
+        this.replyJson(req, res, 200, result);
+        setTimeout(() => { process.exit(1); }, 350);
+        return;
+      }
+      return this.replyJson(req, res, code, result);
+    }
+
+    if (p === '/api/doctor/reload-iframes' && method === 'POST') {
+      const body = await readRequestBody(req);
+      const result = await reloadPluginIframes({
+        cdpPort: this.embedState.cdpPort || 9339,
+        pluginId: body.pluginId || ''
+      });
+      const code = result.statusCode || (result.ok ? 200 : 500);
+      return this.replyJson(req, res, code, result);
+    }
+
+    this.replyJson(req, res, 404, { error: 'Not Found' });
   }
 
   start() {
@@ -1262,7 +1263,8 @@ class AgyDshPetServer {
       const srv = http.createServer((req, res) => {
         this.handleRequest(req, res).catch((err) => {
           if (!res.headersSent) {
-            sendJson(req, res, 500, { error: err instanceof Error ? err.message : String(err) });
+            const status = (err && Number.isInteger(err.status)) ? err.status : 500;
+            this.replyJson(req, res, status, { error: err instanceof Error ? err.message : String(err) });
           }
         });
       });
@@ -1279,15 +1281,24 @@ class AgyDshPetServer {
         void this.pollQuota(false);
         this.telemetryTimer = setInterval(() => void this.pollTelemetry(), 2500);
         this.quotaTimer = setInterval(() => void this.pollQuota(false), 60000);
-        this.todoTimer = setInterval(() => this.checkTodoReminders(), 30000);
+        this.quotesTimer = setInterval(() => {
+          const cq = this.customQuotesStore.checkChanged();
+          if (cq.changed) this.broadcast('custom-quotes', cq.quotes);
+        }, 30000);
         this.telemetryTimer.unref?.();
         this.quotaTimer.unref?.();
-        this.todoTimer.unref?.();
+        this.quotesTimer.unref?.();
 
-        if (this.config.autoLaunchDesktop && process.env.AGY_PET_NO_DESKTOP !== '1') {
-          setTimeout(() => void this.startDesktop(false), 700).unref?.();
+        if (process.env.AGY_PET_NO_DESKTOP !== '1') {
+          if (this.config.autoLaunchDesktop) {
+            setTimeout(() => void this.startDesktop(false), 700).unref?.();
+          }
           this.mountGuardTimer = setInterval(() => {
             if (!this.manualStopped && this.config.autoLaunchDesktop && this.config.desktopVisible) {
+              // Adaptive backoff: 60s when healthy with active SSE client(s), 8s when unmounted/disconnected
+              if (this.embedState.mounted && this.sseClients.size > 0 && Date.now() - this.lastMountCheckAt < 60000) {
+                return;
+              }
               void this.startDesktop(false);
             }
           }, 8000);
@@ -1301,8 +1312,9 @@ class AgyDshPetServer {
   async stop() {
     if (this.telemetryTimer) clearInterval(this.telemetryTimer);
     if (this.quotaTimer) clearInterval(this.quotaTimer);
-    if (this.todoTimer) clearInterval(this.todoTimer);
+    if (this.quotesTimer) clearInterval(this.quotesTimer);
     if (this.doneResetTimer) clearTimeout(this.doneResetTimer);
+    if (this.tokenFlushTimer) clearTimeout(this.tokenFlushTimer);
     if (this.mountGuardTimer) clearInterval(this.mountGuardTimer);
     await this.stopDesktop();
     for (const c of this.sseClients) {

@@ -4,6 +4,7 @@
   const STAGE_ID = 'agy-dsh-pet-stage';
   const STYLE_ID = 'agy-dsh-pet-style';
   const MENU_ID = 'agy-dsh-pet-ctxmenu';
+  const TPS_BADGE_ID = 'agy-pet-tps-badge';
 
   // Clean up any previous hot-reloaded instance first
   if (typeof window.__AGY_DSH_PET_UNMOUNT__ === 'function') {
@@ -16,232 +17,35 @@
   const BUILD_ID = String(boot.buildId || '1');
   if (!SERVER_URL || !document.body) return;
 
-  const MAX_SHEET_CACHE = 4;
-  const WHISPER_LINES = [
-    '今天也要好好写代码哦，别偷偷摸鱼~',
-    '嗯哼…中午到底吃什么好呢？',
-    '盯屏幕太久啦，记得眨眨眼喝口水！',
-    '我帮你盯着报错呢，放心干活吧。',
-    '感觉 Token 正在散发香喷喷的味道…',
-    '要是有棘手的 Bug，让我一起想想办法？',
-    '伸个大懒腰——今天状态很不错嘛！',
-    '鼠标晃来晃去的，是想戳我玩吗？'
-  ];
-  const SLEEP_START_LINES = ['呼哇…困了，先眯一小会儿…', '我先睡啦，有急事再叫我…'];
-  const SLEEP_TALK_LINES = ['呼噜…别抢我的小鱼干…', 'zzZ…编译全绿…没有 Bug…', '嗯呢…再睡五分钟…', 'zzZ…好多香喷喷的 Token…'];
-  const SLEEP_END_LINES = ['哈啊——睡醒啦！继续开工！', '唔嗯？精神满格复活！'];
-  const CLICK_LINES = ['干嘛戳我呀！', '嘿嘿，再摸一下头~', '被你发现我在偷偷发呆了！', '能量 +10%，元气满满！'];
+  const MAX_SHEET_CACHE = 8;
+  const petMods = window.__AGY_PET_MODS__ || {};
+  const {
+    WHISPER_LINES,
+    SLEEP_START_LINES,
+    SLEEP_TALK_LINES,
+    SLEEP_END_LINES,
+    CLICK_LINES,
+    PET_HEAD_LINES,
+    PET_SHY_LINES,
+    PEEK_ENTER_LINES,
+    PEEK_EXIT_LINES,
+    HOOK_ERROR_LINES,
+    HOOK_SESSION_LINES,
+    POUT_LINES,
+    BUSY_POKE_LINES,
+    SLEEP_MUMBLE_WAKE_LINES,
+    RESET_HYPE_LINES,
+    REWARD_EAT_TOKENS_LINES,
+    REWARD_SPIN_LINES,
+    REWARD_PROUD_LINES
+  } = petMods.LINES || {};
 
   // ---- Inject isolated styles ----
   const styleEl = document.createElement('style');
   styleEl.id = STYLE_ID;
-  styleEl.textContent = `
-    #${STAGE_ID} {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 2147482800;
-      overflow: hidden;
-      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-    }
-    #${STAGE_ID}.is-hidden { display: none !important; }
-    .agypet-actor {
-      position: fixed;
-      left: 0;
-      top: 0;
-      pointer-events: none;
-      will-change: transform;
-    }
-    .agypet-sprite-wrap {
-      position: relative;
-      transform-origin: 50% 100%;
-      transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1);
-      pointer-events: none;
-    }
-    .agypet-sprite-wrap.is-squish { transform: scaleX(1.1) scaleY(0.88); }
-    .agypet-canvas {
-      display: block;
-      pointer-events: none;
-      filter: drop-shadow(0 6px 12px rgba(15, 16, 42, 0.25));
-    }
-    .agypet-bubble {
-      position: absolute;
-      left: 50%;
-      bottom: calc(100% - 14px);
-      transform: translateX(-50%) translateY(6px) scale(0.92);
-      max-width: 240px;
-      min-width: 108px;
-      padding: 8px 13px;
-      border-radius: 16px;
-      background: rgba(255, 255, 255, 0.96);
-      color: #1e293b;
-      border: 2.5px solid #4c4696;
-      box-shadow: 0 6px 20px rgba(24, 24, 58, 0.22);
-      font-size: 12.5px;
-      line-height: 1.45;
-      text-align: center;
-      word-break: break-word;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
-      z-index: 20;
-    }
-    .agypet-bubble.is-open {
-      opacity: 1;
-      pointer-events: auto;
-      transform: translateX(-50%) translateY(0) scale(1);
-      cursor: pointer;
-    }
-    .agypet-bubble::after {
-      content: '';
-      position: absolute;
-      left: 50%;
-      bottom: -8px;
-      transform: translateX(-50%) rotate(45deg);
-      width: 12px;
-      height: 12px;
-      background: rgba(255, 255, 255, 0.96);
-      border-right: 2.5px solid #4c4696;
-      border-bottom: 2.5px solid #4c4696;
-    }
-    .agypet-bubble[data-kind="waiting"] {
-      background: rgba(255, 251, 235, 0.98);
-      border-color: #d97706;
-      color: #78350f;
-    }
-    .agypet-bubble[data-kind="waiting"]::after {
-      background: rgba(255, 251, 235, 0.98);
-      border-color: #d97706;
-    }
-    .agypet-bubble[data-kind="work"] {
-      background: rgba(245, 243, 255, 0.96);
-      border-color: #7c3aed;
-      color: #3b0764;
-    }
-    .agypet-bubble[data-kind="work"]::after {
-      background: rgba(245, 243, 255, 0.96);
-      border-color: #7c3aed;
-    }
-    .agypet-bubble[data-kind="sleep"] {
-      background: rgba(238, 242, 255, 0.94);
-      border-color: #6366f1;
-      color: #312e81;
-      font-style: italic;
-    }
-    .agypet-bubble[data-kind="sleep"]::after {
-      background: rgba(238, 242, 255, 0.94);
-      border-color: #6366f1;
-    }
-    .agypet-bubble-title {
-      font-size: 10.5px;
-      font-weight: 700;
-      opacity: 0.72;
-      margin-bottom: 2px;
-    }
-    .agypet-bubble-text {
-      font-weight: 600;
-      white-space: pre-line;
-    }
-    .agypet-particle {
-      position: fixed;
-      font-size: 16px;
-      font-weight: 800;
-      pointer-events: none;
-      z-index: 2147482850;
-      animation: agypetFloatUp 0.85s ease-out forwards;
-    }
-    @keyframes agypetFloatUp {
-      0% { opacity: 1; transform: translateY(0) scale(0.7); }
-      40% { opacity: 1; transform: translateY(-18px) scale(1.15); }
-      100% { opacity: 0; transform: translateY(-42px) scale(0.9); }
-    }
-    #${MENU_ID} {
-      position: fixed;
-      min-width: 178px;
-      max-height: 74vh;
-      overflow-y: auto;
-      padding: 6px;
-      border-radius: 12px;
-      background: rgba(22, 25, 42, 0.96);
-      border: 1px solid rgba(167, 139, 250, 0.35);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-      color: #eef1ff;
-      font-size: 12.5px;
-      pointer-events: auto;
-      z-index: 2147482900;
-      backdrop-filter: blur(12px);
-      user-select: none;
-    }
-    #${MENU_ID} .agypet-mhead {
-      padding: 5px 9px 7px;
-      font-size: 11.5px;
-      font-weight: 700;
-      color: #c4b5fd;
-      border-bottom: 1px solid rgba(255,255,255,0.08);
-      margin-bottom: 4px;
-    }
-    #${MENU_ID} .agypet-msep {
-      height: 1px;
-      background: rgba(255,255,255,0.08);
-      margin: 4px 2px;
-    }
-    #${MENU_ID} .agypet-mitem {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      width: 100%;
-      padding: 6px 9px;
-      border: 0;
-      border-radius: 7px;
-      background: transparent;
-      color: #eef1ff;
-      font-size: 12.5px;
-      text-align: left;
-      cursor: pointer;
-    }
-    #${MENU_ID} .agypet-mitem:hover {
-      background: rgba(139, 92, 246, 0.35);
-    }
-    #${MENU_ID} .agypet-msub {
-      padding: 4px 2px 6px 8px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-    }
-    #${MENU_ID} .agypet-achip {
-      padding: 4px 8px;
-      border-radius: 7px;
-      border: 1px solid rgba(167, 139, 250, 0.28);
-      background: rgba(139, 92, 246, 0.16);
-      color: #eef1ff;
-      font-size: 11.5px;
-      cursor: pointer;
-    }
-    #${MENU_ID} .agypet-achip:hover {
-      background: #8b5cf6;
-      border-color: #a78bfa;
-      color: #fff;
-    }
-    #${MENU_ID} .agypet-msearch {
-      width: 100%;
-      margin: 4px 0 6px;
-      padding: 6px 8px;
-      border-radius: 8px;
-      border: 1px solid rgba(167, 139, 250, 0.35);
-      background: rgba(10, 12, 22, 0.85);
-      color: #eef1ff;
-      font-size: 12px;
-      outline: none;
-    }
-    #${MENU_ID} .agypet-mlist {
-      max-height: 50vh;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-  `;
+  styleEl.textContent = typeof petMods.buildOverlayCss === 'function'
+    ? petMods.buildOverlayCss({ STAGE_ID, MENU_ID, TPS_BADGE_ID })
+    : '';
   document.head.appendChild(styleEl);
 
   const stageEl = document.createElement('div');
@@ -252,6 +56,7 @@
   let alive = true;
   let config = null;
   let telemetry = null;
+  let customQuotes = { states: {}, ambient: [] };
   let eventSource = null;
   let reconnectTimer = null;
   let rafId = 0;
@@ -259,6 +64,48 @@
   let menuEl = null;
   let draggingActor = null;
   let suppressClickUntil = 0;
+  let lastHoverCheckAt = 0;
+  let lastMouseMoveAt = 0;
+  let lastMousePosX = -1;
+  let lastMousePosY = -1;
+  const mountedAt = Date.now();
+
+  const sfxPlayer = typeof petMods.createSfxPlayer === 'function'
+    ? petMods.createSfxPlayer(() => config?.sfxEnabled !== false, () => 0.75)
+    : { play: () => {}, unlock: () => {}, destroy: () => {} };
+
+  function pickQuote(stateKey, fallbackArr) {
+    const customList = customQuotes && customQuotes.states && Array.isArray(customQuotes.states[stateKey])
+      ? customQuotes.states[stateKey]
+      : [];
+    if (!customList.length) return pick(fallbackArr);
+    const merged = [...new Set([...customList, ...(Array.isArray(fallbackArr) ? fallbackArr : [])])];
+    return pick(merged);
+  }
+
+  function pickContextualWhisper() {
+    const extraAmbient = customQuotes && Array.isArray(customQuotes.ambient) ? customQuotes.ambient : [];
+    const customWhispers = customQuotes && customQuotes.states && Array.isArray(customQuotes.states.whisper)
+      ? customQuotes.states.whisper
+      : [];
+    const pool = [...(WHISPER_LINES || []), ...extraAmbient, ...customWhispers];
+    const now = Date.now();
+    const h = new Date().getHours();
+    if (h >= 6 && h < 11) pool.push('早安铲屎官，咖啡泡好了没有？');
+    else if (h >= 11 && h < 14) pool.push('嗯哼…中午到底吃什么好呢？');
+    else if (h >= 14 && h < 17) pool.push('下午茶时间到啦，别光顾着敲键盘~');
+    else if (h >= 17 && h < 20) pool.push('快到饭点啦，今晚打算吃点啥？');
+    else if (h >= 20 && h < 23) pool.push('晚上写代码记得留点眼力，别太拼啦~');
+    else pool.push('都这么晚了还不睡，小心明天变熊猫眼！');
+
+    const idleSince = lastMouseMoveAt || mountedAt;
+    if (lastMouseMoveAt > 0 && now - lastMouseMoveAt < 3500) {
+      pool.push('鼠标晃来晃去的，是想戳我玩吗？');
+    } else if (now - idleSince >= 30000) {
+      pool.push('怎么半天没动静啦，是在思考大招还是在发呆？');
+    }
+    return pick(pool);
+  }
 
   const packCache = new Map();
   const packInFlight = new Map();
@@ -271,6 +118,22 @@
     return arr[Math.floor(Math.random() * arr.length)];
   }
 
+  function isAnimAllowedForHour(animId, hour) {
+    const id = String(animId || '');
+    if (/吃早餐|晨间刷牙|早安/.test(id)) return hour >= 5 && hour < 11;
+    if (/吃午餐|发呆碎碎念/.test(id)) return hour >= 11 && hour < 14;
+    if (/吃晚餐/.test(id)) return hour >= 17 && hour < 22;
+    if (/熬夜刷手机/.test(id)) return hour >= 22 || hour < 5;
+    return true;
+  }
+
+  function pickTimed(pool) {
+    if (!Array.isArray(pool) || pool.length === 0) return null;
+    const h = new Date().getHours();
+    const filtered = pool.filter((id) => isAnimAllowedForHour(id, h));
+    return pick(filtered.length > 0 ? filtered : pool);
+  }
+
   function apiPost(endpoint, payload = {}) {
     const headers = { 'Content-Type': 'application/json' };
     if (API_TOKEN) headers['X-Sidecar-Token'] = API_TOKEN;
@@ -281,11 +144,19 @@
     }).then((r) => r.json()).catch(() => ({ ok: false }));
   }
 
+  function apiGet(endpoint) {
+    const headers = {};
+    if (API_TOKEN) headers['X-Sidecar-Token'] = API_TOKEN;
+    return fetch(`${SERVER_URL}${endpoint}`, { headers }).then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    });
+  }
+
   function fetchPack(packId) {
     if (packCache.has(packId)) return Promise.resolve(packCache.get(packId));
     if (packInFlight.has(packId)) return packInFlight.get(packId);
-    const p = fetch(`${SERVER_URL}/api/pack/${encodeURIComponent(packId)}`)
-      .then((r) => r.json())
+    const p = apiGet(`/api/pack/${encodeURIComponent(packId)}`)
       .then((j) => {
         packInFlight.delete(packId);
         if (j && j.ok && j.pack) {
@@ -327,7 +198,10 @@
       img.onerror = () => {
         // Fallback via fetch -> blob URL if host CSP blocks direct img-src http://127.0.0.1
         fetch(url)
-          .then((r) => r.blob())
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.blob();
+          })
           .then((blob) => {
             const blobUrl = URL.createObjectURL(blob);
             const img2 = new Image();
@@ -353,9 +227,9 @@
     return prom;
   }
 
-  function spawnParticles(cx, cy, count = 4) {
-    const glyphs = ['✦', '♥', '✨', '♪', '★'];
-    const colors = ['#a78bfa', '#f472b6', '#60a5fa', '#fbbf24'];
+  function spawnParticles(cx, cy, count = 4, customGlyphs = null, customColors = null) {
+    const glyphs = customGlyphs || ['✦', '♥', '✨', '♪', '★'];
+    const colors = customColors || ['#a78bfa', '#f472b6', '#60a5fa', '#fbbf24'];
     for (let i = 0; i < count; i++) {
       const el = document.createElement('span');
       el.className = 'agypet-particle';
@@ -531,9 +405,10 @@
       menu.appendChild(listEl);
       requestAnimationFrame(reposition);
 
-      fetch(`${SERVER_URL}/api/catalog`)
-        .then((r) => r.json())
+      const curMenu = menu;
+      apiGet('/api/catalog')
         .then((j) => {
+          if (!alive || menuEl !== curMenu) return;
           listEl.innerHTML = '';
           const items = (j && Array.isArray(j.items)) ? j.items : [];
           for (const it of items) {
@@ -541,13 +416,14 @@
             addItem(listEl, `${isCur ? '✓ ' : ''}${it.name}`, () => {
               closeContextMenu();
               if (isCur) return;
-              const nextName = it.id === 'gemini' ? 'Gemini 猫耳娘' : it.name;
+              const nextName = it.id === 'gemini' ? '墨璃' : it.name;
               void apiPost('/api/pets/update', { id: actor.id, pack: it.id, name: nextName });
             }, it.count ? `${it.count}` : '');
           }
           requestAnimationFrame(reposition);
         })
         .catch(() => {
+          if (!alive || menuEl !== curMenu) return;
           listEl.textContent = '加载失败';
         });
     };
@@ -572,7 +448,15 @@
           if (actor.sleeping) actor.wakeUp(); else actor.enterSleep();
         });
       }
+      addItem(menu, actor.peeking ? '👀 出来活动' : '👀 缩边偷看', () => {
+        closeContextMenu();
+        actor.togglePeek();
+      });
       addSep(menu);
+      addItem(menu, '🚶 立刻走两步', () => {
+        closeContextMenu();
+        void actor.startRoam(true);
+      });
       addItem(menu, actor.pet.roamEnabled ? '🛑 暂停随机漫游' : '🚶 开启随机漫游', () => {
         closeContextMenu();
         void apiPost('/api/pets/update', { id: actor.id, roamEnabled: !actor.pet.roamEnabled });
@@ -580,6 +464,14 @@
       addItem(menu, actor.pet.soundEnabled ? '🔇 关闭动作原声' : '🔊 开启动作原声', () => {
         closeContextMenu();
         void apiPost('/api/pets/update', { id: actor.id, soundEnabled: !actor.pet.soundEnabled });
+      });
+      addItem(menu, config?.sfxEnabled !== false ? '🔕 关闭轻音效' : '🔔 开启轻音效', () => {
+        closeContextMenu();
+        void apiPost('/api/config', { sfxEnabled: config?.sfxEnabled === false });
+      });
+      addItem(menu, config?.quietBubbles !== false ? '💬 关闭静默防刷屏' : '🤫 开启静默防刷屏', () => {
+        closeContextMenu();
+        void apiPost('/api/config', { quietBubbles: config?.quietBubbles === false });
       });
       addItem(menu, '📍 回到初始位置', () => { closeContextMenu(); actor.resetPosition(); });
       addSep(menu);
@@ -589,6 +481,12 @@
 
     renderMainView();
   }
+
+  // Shared 1x1 offscreen canvas for pixel-exact alpha hit testing (keeps main display canvas GPU-accelerated)
+  const hitCanvas = document.createElement('canvas');
+  hitCanvas.width = 1;
+  hitCanvas.height = 1;
+  const hitCtx = hitCanvas.getContext('2d', { willReadFrequently: true });
 
   class PetActor {
     constructor(petCfg) {
@@ -615,16 +513,39 @@
       this.roaming = false;
       this.roamTargetX = 0;
       this.roamSpeed = 72;
+      this.roamMoveSeq = 0;
       this.facing = 'left';
+      this.peeking = null; // null | 'left' | 'right'
+
+      this.petRubDist = 0;
+      this.petRubTurns = 0;
+      this.petRubDir = 0;
+      this.petRubLastX = 0;
+      this.petRubLastAt = 0;
+      this.petRubStartAt = 0;
+      this.petRubHappyAt = 0;
+      this.petRubShyAt = 0;
+      this.pettedTimer = null;
+      this.shockTimer = null;
+      this.squishTimer = null;
+      this.destroyed = false;
+      this.errorHoldUntil = 0;
+      this.draggedFromPeek = null;
 
       this.currentAnim = null;
       this.currentImg = null;
       this.frameIndex = 0;
       this.frameAccumMs = 0;
-      this.lastDrawSig = '';
+      this.lastDrawPackId = '';
+      this.lastDrawAnimId = '';
+      this.lastDrawFrame = -1;
+      this.lastDrawFlip = false;
       this.animLoop = true;
+      this.animLoopRange = null;
+      this.animEndFrame = -1;
       this.onAnimComplete = null;
       this.playSeq = 0;
+      this.packLoadSeq = 0;
       this.loadingAnim = false;
       this.mode = 'idle';
       this.sleeping = false;
@@ -633,10 +554,17 @@
       this.hoveredBubble = false;
       this.bubbleTimer = null;
       this.nextActionAt = 0;
-      this.nextWhisperAt = Date.now() + ((config?.timing?.whisperSec || 28) * 1000);
+      this.nextRoamAt = Date.now() + Math.round(((config?.timing?.roamIntervalSec || 18) * 1000) * (0.55 + Math.random() * 0.5));
+      this.nextWhisperAt = this.computeNextWhisperAt(Date.now());
       this.nextBalanceAt = Date.now() + ((config?.timing?.balanceSec || 900) * 1000);
       this.nextSleepTalkAt = 0;
       this.lastWorkStatus = 'idle';
+      this.poseScheduler = typeof petMods.createPoseScheduler === 'function' ? petMods.createPoseScheduler() : null;
+      this.pokeTimestamps = [];
+      this.lastSleepTapAt = 0;
+      this.lastHookPhase = '';
+      this.lastHookPhaseAt = 0;
+      this.turnRewardUntil = 0;
 
       // Build DOM
       this.el = document.createElement('div');
@@ -666,6 +594,7 @@
       });
       this.bubbleEl.addEventListener('click', (e) => {
         e.stopPropagation();
+        sfxPlayer.play('pop');
         this.hideBubble();
       });
 
@@ -673,7 +602,7 @@
       this.wrapEl.className = 'agypet-sprite-wrap';
       this.canvas = document.createElement('canvas');
       this.canvas.className = 'agypet-canvas';
-      this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+      this.ctx = this.canvas.getContext('2d');
       this.wrapEl.appendChild(this.canvas);
 
       this.el.appendChild(this.bubbleEl);
@@ -696,7 +625,7 @@
       this.canvas.height = nextH;
       this.canvas.style.width = `${nextW}px`;
       this.canvas.style.height = `${nextH}px`;
-      this.lastDrawSig = '';
+      this.lastDrawFrame = -1;
       if (oldH && oldW) {
         this.y += (oldH - nextH);
         this.x += Math.round((oldW - nextW) / 2);
@@ -715,12 +644,85 @@
     }
 
     clampToViewport() {
+      if (this.peeking) {
+        this.updatePeekPosition();
+        return;
+      }
       const { minX, maxX, minY, maxY } = this.getEdges();
       this.x = Math.max(minX, Math.min(maxX, this.x));
       this.y = Math.max(minY, Math.min(maxY, this.y));
     }
 
+    updatePeekPosition() {
+      if (!this.peeking) return;
+      const { minY, maxY } = this.getEdges();
+      this.x = this.peeking === 'left'
+        ? -Math.round(this.spriteW * 0.56)
+        : window.innerWidth - Math.round(this.spriteW * 0.44);
+      this.y = Math.max(minY, Math.min(maxY, this.y));
+    }
+
+    enterPeek(side) {
+      const s = side === 'left' ? 'left' : 'right';
+      const wasMovingOrSleep =
+        this.mode === 'move' ||
+        this.loadingAnim ||
+        this.mode === 'sleep-start' ||
+        this.mode === 'sleep-loop' ||
+        this.mode === 'sleep-end';
+      if (this.sleeping) {
+        this.sleeping = false;
+      }
+      this.cancelRoam(false);
+      this.resetPetRub();
+      this.peeking = s;
+      this.inAir = false;
+      this.vx = 0;
+      this.vy = 0;
+      this.facing = s === 'left' ? 'right' : 'left';
+      this.el.classList.remove('is-peeking-left', 'is-peeking-right');
+      this.wrapEl.classList.remove('is-peeking-left', 'is-peeking-right');
+      this.el.classList.add(`is-peeking-${s}`);
+      this.wrapEl.classList.add(`is-peeking-${s}`);
+      this.updatePeekPosition();
+      this.syncTransform();
+      if (wasMovingOrSleep) {
+        void this.returnToIdle();
+      }
+      this.showBubble(pick(PEEK_ENTER_LINES), { title: '👀 缩边偷看', kind: 'normal', durationMs: 4500 });
+    }
+
+    exitPeek(announce = true) {
+      if (!this.peeking) return;
+      const wasSide = this.peeking;
+      this.peeking = null;
+      this.el.classList.remove('is-peeking-left', 'is-peeking-right');
+      this.wrapEl.classList.remove('is-peeking-left', 'is-peeking-right');
+      const { minX, maxX, minY, maxY } = this.getEdges();
+      this.x = wasSide === 'left' ? Math.min(maxX, minX + 28) : Math.max(minX, maxX - 28);
+      this.y = Math.max(minY, Math.min(maxY, this.y));
+      this.syncTransform();
+      if (announce) {
+        this.squish(200);
+        spawnParticles(this.x + this.spriteW / 2, this.y + this.spriteH * 0.35, 4);
+        this.showBubble(pick(PEEK_EXIT_LINES), { title: `🐾 ${this.pet.name}`, kind: 'normal', durationMs: 4000 });
+        if (!this.sleeping) void this.returnToIdle();
+      }
+    }
+
+    togglePeek() {
+      if (this.peeking) {
+        this.exitPeek(true);
+      } else {
+        const cx = this.x + this.spriteW / 2;
+        this.enterPeek(cx < window.innerWidth / 2 ? 'left' : 'right');
+      }
+    }
+
     resetPosition() {
+      this.cancelRoam(true);
+      this.exitPeek(false);
+      this.resetPetRub();
       const { minX, maxX, minY, maxY } = this.getEdges();
       const mx = Number(this.pet.marginX) || 24;
       const my = Number(this.pet.marginY) || 14;
@@ -750,20 +752,320 @@
     }
 
     squish(ms = 180) {
+      if (this.peeking || this.destroyed) return;
       this.wrapEl.classList.remove('is-squish');
       void this.wrapEl.offsetWidth;
       this.wrapEl.classList.add('is-squish');
-      setTimeout(() => this.wrapEl.classList.remove('is-squish'), ms);
+      if (this.squishTimer) clearTimeout(this.squishTimer);
+      this.squishTimer = setTimeout(() => {
+        this.squishTimer = null;
+        if (!this.destroyed) this.wrapEl.classList.remove('is-squish');
+      }, ms);
+    }
+
+    resetPetRub() {
+      this.petRubDist = 0;
+      this.petRubTurns = 0;
+      this.petRubDir = 0;
+      this.petRubLastAt = 0;
+      this.petRubStartAt = 0;
+      if (this.pettedTimer) {
+        clearTimeout(this.pettedTimer);
+        this.pettedTimer = null;
+      }
+      this.wrapEl.classList.remove('is-petted');
+    }
+
+    isInHeadZone(clientX, clientY) {
+      if (clientX < this.x || clientX > this.x + this.spriteW || clientY < this.y || clientY > this.y + this.spriteH) {
+        return false;
+      }
+      const rx = (clientX - this.x) / Math.max(1, this.spriteW);
+      const ry = (clientY - this.y) / Math.max(1, this.spriteH);
+      if (rx < 0.2 || rx > 0.8 || ry < 0.08 || ry > 0.5) return false;
+      return this.isOpaqueAt(clientX, clientY);
+    }
+
+    handleHeadRub(clientX, clientY, now) {
+      if (this.sleeping || this.dragging || this.inAir || this.peeking) return false;
+      if (!this.isInHeadZone(clientX, clientY)) {
+        if (this.petRubLastAt && now - this.petRubLastAt > 700) this.resetPetRub();
+        return false;
+      }
+      if (!this.petRubLastAt || now - this.petRubLastAt > 700) {
+        this.petRubDist = 0;
+        this.petRubTurns = 0;
+        this.petRubDir = 0;
+        this.petRubLastX = clientX;
+        this.petRubStartAt = now;
+        this.petRubLastAt = now;
+        return true;
+      }
+      const dx = clientX - this.petRubLastX;
+      this.petRubLastX = clientX;
+      this.petRubLastAt = now;
+      if (Math.abs(dx) < 3) return true;
+      this.petRubDist += Math.abs(dx);
+      const dir = dx > 0 ? 1 : -1;
+      if (Math.abs(dx) >= 5 && this.petRubDir !== 0 && dir !== this.petRubDir) {
+        this.petRubTurns += 1;
+      }
+      if (Math.abs(dx) >= 5) this.petRubDir = dir;
+
+      if (this.petRubTurns >= 2 && this.petRubDist >= 44 && now - this.petRubHappyAt >= 3800) {
+        this.petRubHappyAt = now;
+        this.wrapEl.classList.add('is-petted');
+        if (this.pettedTimer) clearTimeout(this.pettedTimer);
+        this.pettedTimer = setTimeout(() => {
+          this.pettedTimer = null;
+          this.wrapEl.classList.remove('is-petted');
+        }, 720);
+        spawnParticles(clientX, clientY - 12, 4, ['♥', '♪', '✨'], ['#f472b6', '#fbbf24', '#a78bfa']);
+        sfxPlayer.play('pet');
+        this.showBubble(pickQuote('petHead', PET_HEAD_LINES), { title: '💕 摸头中', kind: 'normal', durationMs: 4000 });
+      }
+
+      if (
+        this.petRubStartAt > 0 &&
+        now - this.petRubStartAt >= 2200 &&
+        this.petRubTurns >= 5 &&
+        this.petRubDist >= 150 &&
+        now - this.petRubShyAt >= 8000
+      ) {
+        this.petRubShyAt = now;
+        this.resetPetRub();
+        this.roaming = false;
+        const cx = this.x + this.spriteW / 2;
+        const hopDir = cx > window.innerWidth / 2 ? -1 : 1;
+        this.vx = hopDir * 210;
+        this.vy = -340;
+        this.inAir = true;
+        this.squish(220);
+        spawnParticles(cx, this.y + this.spriteH * 0.28, 7, ['♥', '✨', '💢', '♪'], ['#f472b6', '#fb7185', '#fbbf24']);
+        const shyAnim =
+          this.pack?.byId?.['傲娇生气']?.id ||
+          this.pack?.byId?.['开心跃动']?.id ||
+          pick(this.pack?.pools?.clicks);
+        if (shyAnim) void this.playAnim(shyAnim, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
+        this.showBubble(pick(PET_SHY_LINES), { title: '😳 害羞跳开', kind: 'normal', durationMs: 5000 });
+      }
+      return true;
+    }
+
+    computeNextWhisperAt(now = Date.now()) {
+      const rawSec = config?.timing?.whisperSec || 28;
+      const quiet = config?.quietBubbles !== false;
+      const baseSec = quiet ? Math.max(rawSec, 90) : rawSec;
+      const spanSec = quiet ? Math.max(baseSec * 1.55, 150) : baseSec * 1.3;
+      return now + Math.round((baseSec + Math.random() * Math.max(10, spanSec - baseSec)) * 1000);
+    }
+
+    triggerHookError(toolName, errorText) {
+      if (!this.pet.workStatusEnabled || this.sleeping || this.dragging || this.destroyed) return;
+      this.cancelRoam(false);
+      const now = Date.now();
+      this.errorHoldUntil = now + 5500;
+      this.poseScheduler?.shouldSwitch('error', now, { immediate: true });
+      this.wrapEl.classList.remove('is-shock');
+      void this.wrapEl.offsetWidth;
+      this.wrapEl.classList.add('is-shock');
+      if (this.shockTimer) clearTimeout(this.shockTimer);
+      this.shockTimer = setTimeout(() => {
+        this.shockTimer = null;
+        this.wrapEl.classList.remove('is-shock');
+      }, 400);
+
+      const errAnim = this.pack?.pools?.work?.error || pick(this.pack?.pools?.impacts);
+      if (errAnim) {
+        void this.playAnim(errAnim, {
+          loop: false,
+          mode: 'error',
+          onComplete: () => {
+            this.errorHoldUntil = 0;
+            void this.returnToIdle();
+          }
+        });
+      }
+      const cx = this.x + this.spriteW / 2;
+      const cy = this.y + this.spriteH * 0.25;
+      spawnParticles(cx, cy, 5, ['💢', '⚡', '!'], ['#ef4444', '#f59e0b', '#fb7185']);
+
+      const shortErr = String(errorText || '').trim().slice(0, 72);
+      const toolTag = toolName ? `【${toolName}】` : '';
+      const line = `${toolTag}${pickQuote('error', HOOK_ERROR_LINES)}${shortErr ? `\n${shortErr}` : ''}`;
+      this.showBubble(line, { title: '⚡ 报错炸毛', kind: 'error', durationMs: 7500 });
+    }
+
+    triggerPout() {
+      if (this.sleeping || this.dragging || this.destroyed) return;
+      this.cancelRoam(false);
+      this.poseScheduler?.shouldSwitch('pout', Date.now(), { immediate: true });
+      this.squish(220);
+      sfxPlayer.play('pout');
+      const cx = this.x + this.spriteW / 2;
+      const cy = this.y + this.spriteH * 0.28;
+      spawnParticles(cx, cy, 5, ['💢', '😤', '!'], ['#fb7185', '#f59e0b', '#f472b6']);
+      const poutAnim =
+        this.pack?.byId?.['傲娇生气']?.id ||
+        this.pack?.byId?.['生气']?.id ||
+        pick(this.pack?.pools?.turn) ||
+        pick(this.pack?.pools?.clicks);
+      if (poutAnim) {
+        void this.playAnim(poutAnim, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
+      }
+      this.showBubble(pickQuote('pout', POUT_LINES), { title: '💢 惹毛啦', kind: 'normal', durationMs: 4800 });
+    }
+
+    pickPhaseAnim(phase) {
+      if (!this.pack) return null;
+      const wm = this.pack.pools?.work || {};
+      const byId = this.pack.byId || {};
+      const allIds = (this.pack.animations || []).map((a) => a.id);
+      const matchByRe = (re) => allIds.filter((id) => re.test(id));
+      let candidates = [];
+      if (phase === 'coding') {
+        candidates = [byId['写代码']?.id, wm.working, ...matchByRe(/写代码|敲键盘|代码|编程|打字/)];
+      } else if (phase === 'wrench') {
+        candidates = [wm.working, ...matchByRe(/修|工具|终端|调试|干活|搬砖/)];
+      } else if (phase === 'reading') {
+        candidates = [wm.organizing, ...matchByRe(/看书|阅读|笔记|文档|学习|查资料/)];
+      } else if (phase === 'searching') {
+        candidates = [wm.thinking, ...matchByRe(/搜索|放大镜|找|观察|望远镜/)];
+      } else if (phase === 'sweat') {
+        candidates = [wm.error, ...matchByRe(/流汗|慌|紧张|擦汗|头疼|委屈|晕/)];
+      } else {
+        candidates = [wm.thinking, wm.working, wm.organizing, byId['写代码']?.id];
+      }
+      const clean = [...new Set(candidates.filter(Boolean))];
+      if (!clean.length) return wm.working || wm.thinking || null;
+      const filtered = clean.length > 1 && this.currentAnim ? clean.filter((id) => id !== this.currentAnim.id) : clean;
+      return pick(filtered.length ? filtered : clean);
+    }
+
+    triggerHookPhase(phase, toolName, hadError) {
+      if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging || this.destroyed) return;
+      const now = Date.now();
+      if (this.mode === 'error' && now < this.errorHoldUntil) return;
+      if (this.lastWorkStatus === 'waiting') return;
+      const targetPhase = hadError ? 'sweat' : (phase || 'thinking');
+      if (this.poseScheduler) {
+        const dec = this.poseScheduler.shouldSwitch(targetPhase, now);
+        if (!dec.allow) return;
+      }
+      this.lastHookPhase = targetPhase;
+      this.lastHookPhaseAt = now;
+      this.lastWorkStatus = 'working';
+      this.cancelRoam(false);
+      const aid = this.pickPhaseAnim(targetPhase);
+      if (aid) {
+        this.poseScheduler?.markPlayed(aid, now);
+        void this.playAnim(aid, { loop: true, mode: 'work' });
+      }
+    }
+
+    triggerTurnReward(reward, toolCount, durationMs, tokenDelta) {
+      if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging || this.destroyed) return;
+      const now = Date.now();
+      this.poseScheduler?.shouldSwitch('done', now, { immediate: true });
+      this.poseScheduler?.reset();
+      this.lastWorkStatus = 'done';
+      this.turnRewardUntil = now + 11000;
+      this.lastHookPhaseAt = 0;
+      this.cancelRoam(false);
+      sfxPlayer.play('done');
+      const wm = this.pack.pools?.work || {};
+      const byId = this.pack.byId || {};
+      const allIds = (this.pack.animations || []).map((a) => a.id);
+      const findMatch = (re) => allIds.find((id) => re.test(id));
+      let aid = wm.done;
+      let line = pickQuote('done', ['本轮任务处理完啦！', '搞定收工~']);
+      let title = '✨ 完成啦';
+      if (reward === 'eat_tokens') {
+        aid = byId['吃Token']?.id || findMatch(/吃Token|吃东西|干饭/) || wm.done;
+        line = pickQuote('eatTokens', REWARD_EAT_TOKENS_LINES);
+        title = `🍽️ 吃掉 ${(tokenDelta / 1000).toFixed(1)}k Token`;
+      } else if (reward === 'spin') {
+        aid = byId['开心跃动']?.id || findMatch(/转圈|旋转|跃动|庆祝|宅舞/) || wm.done;
+        line = pickQuote('spin', REWARD_SPIN_LINES);
+        title = `🌟 ${toolCount} 连招收工`;
+      } else if (reward === 'proud') {
+        aid = byId['得意']?.id || findMatch(/得意|叉腰|骄傲|开心/) || wm.done;
+        line = pickQuote('proud', REWARD_PROUD_LINES);
+        title = `💪 ${Math.round(durationMs / 1000)}s 硬仗拿下`;
+      }
+      if (aid) {
+        void this.playAnim(aid, { loop: false, mode: 'work', onComplete: () => void this.returnToIdle() });
+      } else {
+        void this.returnToIdle();
+      }
+      this.showBubble(line, { title, kind: 'work', durationMs: 6500 });
+    }
+
+    triggerResetHype(refilled) {
+      if (!this.pet.balanceEnabled || this.sleeping || this.dragging || this.destroyed) return;
+      this.cancelRoam(false);
+      sfxPlayer.play('resetHype');
+      const cx = this.x + this.spriteW / 2;
+      const cy = this.y + this.spriteH * 0.25;
+      spawnParticles(cx, cy, 8, ['🎉', '✨', '⚡', '♥'], ['#fbbf24', '#34d399', '#60a5fa', '#f472b6']);
+      const aid = this.pack?.byId?.['开心跃动']?.id || this.pack?.pools?.work?.done || pick(this.pack?.pools?.clicks);
+      if (aid) void this.playAnim(aid, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
+      const first = Array.isArray(refilled) && refilled[0] ? `${refilled[0].label} (${refilled[0].remainingPct}%) ` : '';
+      this.showBubble(`${first}${pickQuote('resetHype', RESET_HYPE_LINES)}`, { title: '🎉 额度回满啦', kind: 'normal', durationMs: 8000 });
+    }
+
+    drawFrame(anim, img, frameIndex, needFlip) {
+      const r = Math.floor(frameIndex / anim.columns);
+      const c = frameIndex % anim.columns;
+      const sx = c * anim.frameWidth;
+      const sy = r * anim.frameHeight;
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      if (needFlip) {
+        this.ctx.save();
+        this.ctx.translate(this.canvas.width, 0);
+        this.ctx.scale(-1, 1);
+        this.ctx.drawImage(img, sx, sy, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
+        this.ctx.restore();
+      } else {
+        this.ctx.drawImage(img, sx, sy, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
+      }
+      this.lastDrawPackId = this.pack?.id || '';
+      this.lastDrawAnimId = anim.id;
+      this.lastDrawFrame = frameIndex;
+      this.lastDrawFlip = needFlip;
     }
 
     isOpaqueAt(clientX, clientY) {
-      const rect = this.canvas.getBoundingClientRect();
-      if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return false;
-      const px = Math.floor((clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width)));
-      const py = Math.floor((clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height)));
-      if (px < 0 || py < 0 || px >= this.canvas.width || py >= this.canvas.height) return false;
+      if (!this.currentAnim || !this.currentImg || !hitCtx) return false;
+      let ux;
+      let uy;
+      if (this.peeking) {
+        // Inverse-rotate around transform-origin (50% 100%) so ±12deg tilted peeking hits stay pixel-accurate
+        const deg = this.peeking === 'left' ? 12 : -12;
+        const rad = (-deg * Math.PI) / 180;
+        const ox = this.x + this.spriteW * 0.5;
+        const oy = this.y + this.spriteH;
+        const dx = clientX - ox;
+        const dy = clientY - oy;
+        ux = dx * Math.cos(rad) - dy * Math.sin(rad) + this.spriteW * 0.5;
+        uy = dx * Math.sin(rad) + dy * Math.cos(rad) + this.spriteH;
+      } else {
+        ux = clientX - this.x;
+        uy = clientY - this.y;
+      }
+      if (ux < 0 || ux >= this.spriteW || uy < 0 || uy >= this.spriteH) return false;
+      const anim = this.currentAnim;
+      const needFlip = this.facing !== (anim.facing || 'left') && this.mode === 'move';
+      const nx = needFlip ? (1 - ux / Math.max(1, this.spriteW)) : (ux / Math.max(1, this.spriteW));
+      const ny = uy / Math.max(1, this.spriteH);
+      const r = Math.floor(this.frameIndex / anim.columns);
+      const c = this.frameIndex % anim.columns;
+      const srcX = c * anim.frameWidth + Math.min(anim.frameWidth - 1, Math.max(0, Math.floor(nx * anim.frameWidth)));
+      const srcY = r * anim.frameHeight + Math.min(anim.frameHeight - 1, Math.max(0, Math.floor(ny * anim.frameHeight)));
       try {
-        return this.ctx.getImageData(px, py, 1, 1).data[3] > 20;
+        hitCtx.clearRect(0, 0, 1, 1);
+        hitCtx.drawImage(this.currentImg, srcX, srcY, 1, 1, 0, 0, 1, 1);
+        return hitCtx.getImageData(0, 0, 1, 1).data[3] > 20;
       } catch {
         return false;
       }
@@ -796,6 +1098,7 @@
         clearTimeout(this.bubbleTimer);
         this.bubbleTimer = null;
       }
+      this.hoveredBubble = false;
       this.bubbleEl.classList.remove('is-open');
     }
 
@@ -807,8 +1110,8 @@
     }
 
     async playAnim(animId, opts = {}) {
-      if (!this.pack || !animId) {
-        if (typeof opts.onComplete === 'function') opts.onComplete();
+      if (this.destroyed || !this.pack || !animId) {
+        if (!this.destroyed && typeof opts.onComplete === 'function') opts.onComplete();
         return false;
       }
       const anim = this.pack.byId[animId];
@@ -817,26 +1120,42 @@
         return false;
       }
       const seq = ++this.playSeq;
+      this.onAnimComplete = null;
       this.loadingAnim = true;
       try {
         const img = await loadSheet(this.pack.id, anim.webp);
-        if (!alive || seq !== this.playSeq) return false;
+        if (!alive || this.destroyed || seq !== this.playSeq) return false;
         this.loadingAnim = false;
         this.stopAudio();
+        if (opts.facing) this.facing = opts.facing;
         this.currentAnim = anim;
         this.currentImg = img;
-        this.frameIndex = 0;
+        const maxFrame = Math.max(0, (Number(anim.frameCount) || 1) - 1);
+        const startFrame = Number.isFinite(Number(opts.startFrame))
+          ? Math.max(0, Math.min(maxFrame, Math.floor(Number(opts.startFrame))))
+          : 0;
+        const rawEndFrame = opts.endFrame !== undefined && opts.endFrame !== null && Number.isFinite(Number(opts.endFrame))
+          ? Math.max(startFrame, Math.min(maxFrame, Math.floor(Number(opts.endFrame))))
+          : -1;
+        this.frameIndex = startFrame;
         this.frameAccumMs = 0;
-        this.lastDrawSig = '';
+        this.lastDrawFrame = -1;
         this.animLoop = Boolean(opts.loop);
+        this.animEndFrame = this.animLoop ? -1 : rawEndFrame;
+        let validRange = null;
+        if (Array.isArray(opts.loopRange) && opts.loopRange.length === 2) {
+          const rs = Math.max(0, Math.floor(Number(opts.loopRange[0]) || 0));
+          const re = Math.min(anim.frameCount - 1, Math.floor(Number(opts.loopRange[1]) || 0));
+          if (rs < re) validRange = [rs, re];
+        }
+        this.animLoopRange = this.animLoop ? validRange : null;
         this.mode = opts.mode || 'casual';
         this.onAnimComplete = typeof opts.onComplete === 'function' ? opts.onComplete : null;
 
-        // Paint frame 0 immediately so character swap is visible on the exact same tick
+        // Paint initial frame immediately with proper horizontal flip so move/swap never flickers
         try {
-          this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-          this.ctx.drawImage(img, 0, 0, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
-          this.lastDrawSig = `${this.pack?.id || ''}|${anim.id}|0|0`;
+          const needFlip0 = this.facing !== (anim.facing || 'left') && this.mode === 'move';
+          this.drawFrame(anim, img, startFrame, needFlip0);
         } catch {}
 
         if (this.pet.soundEnabled && anim.audio && !this.sleeping) {
@@ -850,12 +1169,12 @@
         }
         return true;
       } catch {
-        if (seq === this.playSeq) {
+        if (seq === this.playSeq && !this.destroyed) {
           this.loadingAnim = false;
           if (typeof opts.onComplete === 'function') {
-            setTimeout(() => { if (alive && seq === this.playSeq) opts.onComplete(); }, 300);
-          } else if (opts.mode !== 'idle') {
-            this.returnToIdle();
+            setTimeout(() => { if (alive && !this.destroyed && seq === this.playSeq) opts.onComplete(); }, 300);
+          } else if (opts.mode !== 'idle' && opts.mode !== 'sleep-loop') {
+            void this.returnToIdle();
           }
         }
         return false;
@@ -867,11 +1186,96 @@
       this.nextActionAt = Date.now() + Math.round(sec * (0.65 + Math.random() * 0.75));
     }
 
+    scheduleNextRoam() {
+      const sec = (config?.timing?.roamIntervalSec || 18) * 1000;
+      this.nextRoamAt = Date.now() + Math.round(sec * (0.75 + Math.random() * 0.6));
+    }
+
+    cancelRoam(resetToIdle = false) {
+      const wasRoam = this.roaming || this.mode === 'move' || this.loadingAnim;
+      this.roaming = false;
+      this.roamMoveSeq += 1;
+      if (resetToIdle && wasRoam && !this.sleeping && !this.dragging) {
+        void this.returnToIdle();
+      }
+    }
+
+    getMoveStartFrame(anim) {
+      const mv = Array.isArray(anim?.moving) ? anim.moving : [];
+      let minStart = Infinity;
+      for (const seg of mv) {
+        if (Array.isArray(seg) && seg.length >= 2) {
+          const s = Number(seg[0]);
+          const e = Number(seg[1]);
+          if (Number.isFinite(s) && Number.isFinite(e) && e >= s && (seg[2] === undefined || Number(seg[2]) > 0)) {
+            if (s < minStart) minStart = s;
+          }
+        }
+      }
+      return Number.isFinite(minStart) ? minStart : -1;
+    }
+
+    getMoveStrideScale(anim) {
+      const label = `${anim?.id || ''} ${anim?.name || ''}`;
+      return /螃蟹|横走|碎步|踮脚/i.test(label) ? 0.52 : 1;
+    }
+
+    getMoveEndFrame(anim) {
+      const mv = Array.isArray(anim?.moving) ? anim.moving : [];
+      let maxEnd = -1;
+      for (const seg of mv) {
+        if (Array.isArray(seg) && seg.length >= 2) {
+          const e = Number(seg[1]);
+          if (Number.isFinite(e) && e > maxEnd) maxEnd = e;
+        }
+      }
+      return maxEnd;
+    }
+
+    getMoveFrameFactor(anim, frameIdx) {
+      if (!anim) return 0;
+      const maxFrame = Math.max(0, (Number(anim.frameCount) || 120) - 1);
+      if (frameIdx < 0 || frameIdx > maxFrame) return 0;
+      const mv = Array.isArray(anim.moving) ? anim.moving : [];
+      if (mv.length > 0) {
+        for (const seg of mv) {
+          if (Array.isArray(seg) && seg.length >= 2) {
+            const s = Math.max(0, Number(seg[0]));
+            const e = Math.min(maxFrame, Number(seg[1]));
+            const mult = seg[2] === undefined ? 1 : Number(seg[2]);
+            if (!Number.isFinite(mult) || mult <= 0) continue;
+            if (Number.isFinite(s) && Number.isFinite(e) && e >= s && frameIdx >= s && frameIdx <= e) {
+              // Smooth ease-in over first 4 frames and ease-out braking over last 5 frames
+              const rampIn = frameIdx - s < 4 ? (0.3 + 0.7 * ((frameIdx - s + 1) / 4)) : 1;
+              const rampOut = e - frameIdx < 5 ? (0.2 + 0.8 * ((e - frameIdx + 1) / 5)) : 1;
+              return mult * Math.min(rampIn, rampOut);
+            }
+          }
+        }
+        return 0;
+      }
+      return frameIdx >= 4 ? 1 : 0;
+    }
+
+    getMoveEffectiveUnits(anim) {
+      const fps = Number(anim?.fps) || 12;
+      const fc = Math.max(1, Number(anim?.frameCount) || 120);
+      const mv = Array.isArray(anim?.moving) ? anim.moving : [];
+      if (mv.length > 0) {
+        let weightedFrames = 0;
+        for (let f = 0; f < fc; f++) {
+          weightedFrames += this.getMoveFrameFactor(anim, f);
+        }
+        if (weightedFrames > 0) return weightedFrames / fps;
+      }
+      return 0;
+    }
+
     async returnToIdle() {
       this.roaming = false;
       if (this.sleeping) {
-        const loopId = this.pack?.pools?.sleep?.loop;
-        if (loopId) return this.playAnim(loopId, { loop: true, mode: 'sleep-loop' });
+        const sl = this.pack?.pools?.sleep;
+        if (sl && sl.loop) return this.playAnim(sl.loop, { loop: true, mode: 'sleep-loop', loopRange: sl.loopRange });
         return false;
       }
       const activeWork = this.pet.workStatusEnabled && telemetry?.workStatus;
@@ -879,64 +1283,123 @@
         return this.enterWorkPose(activeWork, telemetry, false);
       }
       this.scheduleNextAction();
-      const idleId = pick(this.pack?.pools?.idle) || this.pack?.animations?.[0]?.id;
+      const idleId = pickTimed(this.pack?.pools?.idle) || this.pack?.animations?.[0]?.id;
       if (idleId) return this.playAnim(idleId, { loop: true, mode: 'idle' });
       return false;
     }
 
-    startRoam() {
+    async startRoam(manual = false) {
+      this.scheduleNextRoam();
       this.scheduleNextAction();
-      if (!this.pet.roamEnabled || this.sleeping || this.dragging || this.inAir) {
-        this.returnToIdle();
-        return;
+      if ((!manual && (!this.pet.roamEnabled || this.sleeping || this.peeking)) || this.dragging || this.inAir) {
+        if (!manual) void this.returnToIdle();
+        return false;
       }
       const moveId = pick(this.pack?.pools?.moves);
       if (!moveId) {
-        this.triggerRandomCasual();
-        return;
+        if (!manual) this.triggerRandomCasual();
+        return false;
       }
+      const anim = this.pack?.byId?.[moveId];
       const { minX, maxX } = this.getEdges();
-      const span = Math.max(60, maxX - minX);
-      const dist = Math.min(span * 0.65, 110 + Math.random() * 260);
-      const dir = Math.random() < 0.5 ? -1 : 1;
-      let target = this.x + dir * dist;
-      if (target < minX) target = Math.min(maxX, this.x + dist);
-      if (target > maxX) target = Math.max(minX, this.x - dist);
-      target = Math.max(minX, Math.min(maxX, target));
+      const padMin = minX + 18;
+      const padMax = Math.max(padMin, maxX - 18);
+      const span = Math.max(60, padMax - padMin);
+      const baseX = this.peeking
+        ? (this.peeking === 'left' ? Math.min(padMax, padMin + 10) : Math.max(padMin, padMax - 10))
+        : this.x;
+      const leftRoom = Math.max(0, baseX - padMin);
+      const rightRoom = Math.max(0, padMax - baseX);
+      let dir;
+      if (leftRoom < 140 && rightRoom < 140) dir = rightRoom >= leftRoom ? 1 : -1;
+      else if (leftRoom < 140) dir = 1;
+      else if (rightRoom < 140) dir = -1;
+      else dir = Math.random() < 0.5 ? -1 : 1;
 
-      this.roaming = true;
-      this.roamTargetX = Math.round(target);
-      this.facing = target < this.x ? 'left' : 'right';
-      this.roamSpeed = 58 + Math.random() * 44;
+      const avail = dir < 0 ? leftRoom : rightRoom;
+      const sizeScale = Math.max(0.6, Math.min(1.6, this.spriteH / 220));
+      const strideScale = this.getMoveStrideScale(anim);
+      const baseStrideSpeed = 48 * sizeScale * strideScale; // foot-matched base walk speed (~48 px/s at 220px height)
+      const effUnits = this.getMoveEffectiveUnits(anim);
+      const naturalDist = effUnits > 0
+        ? baseStrideSpeed * effUnits * (0.88 + Math.random() * 0.24)
+        : (180 + Math.random() * 140) * sizeScale;
+      const dist = Math.min(Math.max(80, avail * 0.9), Math.min(span * 0.65, naturalDist));
+      const target = Math.round(Math.max(padMin, Math.min(padMax, baseX + dir * dist)));
+      const actualDist = Math.abs(target - baseX);
+      if (actualDist < 24) {
+        if (!manual) this.triggerRandomCasual();
+        return false;
+      }
 
-      void this.playAnim(moveId, {
+      if (manual) {
+        if (this.peeking) this.exitPeek(false);
+        if (this.sleeping) this.sleeping = false;
+      }
+
+      const nextFacing = target < this.x ? 'left' : 'right';
+      const minSpeed = Math.max(10, Math.round(18 * strideScale));
+      const maxSpeed = Math.max(24, 72 * sizeScale * Math.max(0.75, strideScale));
+      const speed = effUnits > 0
+        ? Math.max(minSpeed, Math.min(maxSpeed, actualDist / effUnits))
+        : (54 * sizeScale * strideScale);
+
+      const firstMoveF = this.getMoveStartFrame(anim);
+      const startFrame = strideScale < 1 && firstMoveF > 14
+        ? Math.min(14, firstMoveF - 12)
+        : 0;
+
+      // Pause displacement until spritesheet is decoded so the pet never ice-skates while loading
+      this.roaming = false;
+      this.roamTargetX = target;
+      this.roamSpeed = speed;
+      const moveSeq = ++this.roamMoveSeq;
+
+      const ok = await this.playAnim(moveId, {
         loop: false,
         mode: 'move',
+        facing: nextFacing,
+        startFrame,
         onComplete: () => {
-          this.roaming = false;
-          this.returnToIdle();
+          if (this.roamMoveSeq === moveSeq) this.roaming = false;
+          void this.returnToIdle();
         }
       });
+      if (
+        !ok ||
+        !alive ||
+        this.roamMoveSeq !== moveSeq ||
+        (!manual && !this.pet.roamEnabled) ||
+        this.dragging ||
+        this.sleeping ||
+        this.inAir ||
+        this.peeking
+      ) {
+        return false;
+      }
+      this.roaming = true;
+      return true;
     }
 
     triggerRandomCasual() {
       this.scheduleNextAction();
       if (this.sleeping || this.dragging || this.inAir) return;
-      const aid = pick(this.pack?.pools?.casual || []);
+      const aid = pickTimed(this.pack?.pools?.casual || []);
       if (!aid) { this.returnToIdle(); return; }
       void this.playAnim(aid, { loop: false, mode: 'casual', onComplete: () => this.returnToIdle() });
     }
 
     triggerWhisper(customText) {
-      if (this.sleeping || this.dragging) return;
-      const aid = pick(this.pack?.pools?.whispers) || pick(this.pack?.pools?.casual);
+      if (this.sleeping || this.dragging || this.destroyed) return;
+      this.cancelRoam(false);
+      const aid = pickTimed(this.pack?.pools?.whispers) || pickTimed(this.pack?.pools?.casual);
       if (aid) void this.playAnim(aid, { loop: false, mode: 'whisper', onComplete: () => this.returnToIdle() });
-      this.showBubble(customText || pick(WHISPER_LINES), { title: `💬 ${this.pet.name}`, kind: 'normal' });
+      this.showBubble(customText || pickContextualWhisper(), { title: `💬 ${this.pet.name}`, kind: 'normal' });
     }
 
     playManual(animId, text) {
       if (this.sleeping) this.sleeping = false;
-      this.roaming = false;
+      this.cancelRoam(false);
       void this.playAnim(animId, { loop: false, mode: 'manual', onComplete: () => this.returnToIdle() });
       if (text) this.showBubble(text, { title: `🎬 ${animId}`, kind: 'normal' });
     }
@@ -944,26 +1407,36 @@
     enterSleep() {
       if (this.sleeping) return;
       const sl = this.pack?.pools?.sleep;
-      if (!sl) {
+      if (!sl || !sl.loop) {
         this.showBubble('这个角色还没有睡觉动作呢~', { kind: 'normal', durationMs: 4000 });
         return;
       }
+      this.cancelRoam(false);
+      if (this.peeking) this.exitPeek(false);
+      this.resetPetRub();
       this.sleeping = true;
-      this.roaming = false;
+      this.poseScheduler?.reset();
+      this.lastSleepTapAt = 0;
+      this.errorHoldUntil = 0;
       this.nextSleepTalkAt = Date.now() + ((config?.timing?.sleepTalkSec || 45) * 1000);
       this.showBubble(pick(SLEEP_START_LINES), { title: '🌙 睡觉中', kind: 'sleep', durationMs: 5000 });
-      void this.playAnim(sl.start, {
-        loop: false,
-        mode: 'sleep-start',
-        onComplete: () => {
-          if (this.sleeping) void this.playAnim(sl.loop, { loop: true, mode: 'sleep-loop' });
-        }
-      });
+      if (sl.start && sl.start !== sl.loop) {
+        void this.playAnim(sl.start, {
+          loop: false,
+          mode: 'sleep-start',
+          onComplete: () => {
+            if (this.sleeping) void this.playAnim(sl.loop, { loop: true, mode: 'sleep-loop', loopRange: sl.loopRange });
+          }
+        });
+      } else {
+        void this.playAnim(sl.loop, { loop: true, mode: 'sleep-loop', loopRange: sl.loopRange });
+      }
     }
 
     wakeUp() {
       if (!this.sleeping) return;
       this.sleeping = false;
+      this.lastSleepTapAt = 0;
       const sl = this.pack?.pools?.sleep;
       this.showBubble(pick(SLEEP_END_LINES), { title: '☀️ 醒啦', kind: 'normal', durationMs: 5000 });
       if (sl && sl.end) {
@@ -1003,20 +1476,21 @@
     }
 
     async enterWorkPose(st, tel, showNotice = true) {
-      if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging) return false;
+      if (this.destroyed || !this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging) return false;
       const wm = this.pack.pools?.work || {};
       if (st === 'waiting') {
-        this.roaming = false;
+        this.cancelRoam(false);
+        this.poseScheduler?.shouldSwitch('waiting', Date.now(), { immediate: true });
         const aid = wm.waiting || pick(this.pack.pools?.clicks);
         const ok = aid ? await this.playAnim(aid, { loop: true, mode: 'work' }) : false;
-        if (showNotice) {
-          this.showBubble(`【${(tel && tel.waitingProject) || '当前项目'}】\n请求主人确认啦！`, {
+        if (ok && showNotice && !this.destroyed && this.mode === 'work') {
+          this.showBubble(`【${(tel && tel.waitingProject) || '当前项目'}】\n请求铲屎官确认啦！`, {
             title: '⚠️ 等待确认', kind: 'waiting', durationMs: 9000
           });
         }
         return ok;
       } else if (st === 'thinking' || st === 'working') {
-        this.roaming = false;
+        this.cancelRoam(false);
         const candidates = [wm.thinking, wm.working, wm.organizing, this.pack.byId?.['吃Token']?.id, this.pack.byId?.['写代码']?.id].filter(Boolean);
         const unique = [...new Set(candidates)];
         const pool = unique.length > 1 && this.currentAnim ? unique.filter((id) => id !== this.currentAnim.id) : unique;
@@ -1027,7 +1501,7 @@
               mode: 'work',
               onComplete: () => {
                 const cur = telemetry?.workStatus;
-                if (!this.sleeping && !this.dragging && this.pet.workStatusEnabled && (cur === 'thinking' || cur === 'working')) {
+                if (!this.destroyed && !this.sleeping && !this.dragging && this.pet.workStatusEnabled && (cur === 'thinking' || cur === 'working')) {
                   void this.enterWorkPose(cur, telemetry, false);
                 } else {
                   void this.returnToIdle();
@@ -1035,18 +1509,18 @@
               }
             })
           : false;
-        if (showNotice) {
+        if (ok && showNotice && !this.destroyed && this.mode === 'work') {
           this.showBubble(tel && tel.activeTitle ? `干活中：${tel.activeTitle}` : '正在努力思考干活中…', {
             title: '⚡ 工作中', kind: 'work', durationMs: 7000
           });
         }
         return ok;
       } else if (st === 'done') {
-        this.roaming = false;
+        this.cancelRoam(false);
         const ok = wm.done
           ? await this.playAnim(wm.done, { loop: false, mode: 'work', onComplete: () => void this.returnToIdle() })
           : await this.returnToIdle();
-        if (showNotice) {
+        if (ok && showNotice && !this.destroyed) {
           this.showBubble(tel && tel.activeTitle ? `「${tel.activeTitle}」搞定啦！` : '本轮任务处理完啦！', {
             title: '✨ 完成啦', kind: 'work', durationMs: 7000
           });
@@ -1060,7 +1534,17 @@
 
     handleWorkStatus(tel, force = false) {
       if (!tel || !this.pack || !this.pet.workStatusEnabled || this.sleeping) return Promise.resolve(false);
+      const now = Date.now();
+      if (!force && this.mode === 'error' && now < this.errorHoldUntil) return Promise.resolve(false);
       const st = tel.workStatus || 'idle';
+      if (!force && st === 'done' && now < this.turnRewardUntil) {
+        this.lastWorkStatus = 'done';
+        return Promise.resolve(false);
+      }
+      if (!force && (st === 'thinking' || st === 'working') && this.mode === 'work' && now - this.lastHookPhaseAt < 15000) {
+        this.lastWorkStatus = st;
+        return Promise.resolve(false);
+      }
       if (!force && st === this.lastWorkStatus && (st === 'idle' || this.mode === 'work')) return Promise.resolve(false);
       this.lastWorkStatus = st;
       if (this.dragging) return Promise.resolve(false);
@@ -1068,38 +1552,55 @@
     }
 
     async loadPack(packId, isSwitch = false) {
-      const switchSeq = ++this.playSeq;
+      if (this.destroyed) return;
+      const switchSeq = ++this.packLoadSeq;
+      this.playSeq += 1;
+      this.onAnimComplete = null;
       this.loadingAnim = true;
-      this.roaming = false;
+      this.cancelRoam(false);
       this.stopAudio();
       if (isSwitch) {
         this.showBubble(`正在拉取「${this.pet.name}」素材…`, { title: '🎭 换装中', kind: 'normal', durationMs: 12000 });
       }
       try {
         const p = await fetchPack(packId);
-        if (!alive || switchSeq !== this.playSeq) return;
+        if (!alive || this.destroyed || switchSeq !== this.packLoadSeq) return;
         this.pack = p;
-        this.lastDrawSig = '';
+        this.lastDrawFrame = -1;
         this.lastWorkStatus = 'idle';
+
+        // If pet was sleeping but the new pack lacks a sleep loop, wake cleanly so loadingAnim never deadlocks
+        if (this.sleeping && !p.pools?.sleep?.loop) {
+          this.sleeping = false;
+        }
 
         const curWork = telemetry && telemetry.workStatus;
         let rendered = false;
-        if (this.pet.workStatusEnabled && curWork && curWork !== 'idle') {
+        if (!this.sleeping && !this.dragging && this.pet.workStatusEnabled && curWork && curWork !== 'idle') {
           rendered = await this.handleWorkStatus(telemetry, true);
-        } else {
+        }
+        if (!rendered && alive && !this.destroyed && switchSeq === this.packLoadSeq) {
           rendered = await this.returnToIdle();
         }
-        if (!alive || !rendered) return;
+        if (!rendered && alive && !this.destroyed && switchSeq === this.packLoadSeq) {
+          const fallbackIdle = pick(p.pools?.idle) || p.animations?.[0]?.id;
+          if (fallbackIdle) rendered = await this.playAnim(fallbackIdle, { loop: true, mode: 'idle' });
+        }
+        if (!alive || this.destroyed || switchSeq !== this.packLoadSeq) return;
+        if (!rendered) {
+          this.loadingAnim = false;
+          return;
+        }
 
         if (isSwitch) {
           this.squish(200);
           spawnParticles(this.x + this.spriteW / 2, this.y + this.spriteH * 0.35, 5);
           this.showBubble(`换装完成！现在是 ${this.pet.name} 啦~`, { title: '✨ 切换成功', kind: 'normal', durationMs: 4500 });
         } else if (!this.pet.workStatusEnabled || !curWork || curWork === 'idle') {
-          this.showBubble(`你好呀，我是 ${this.pet.name}！`, { title: '🐾 上线啦', kind: 'normal', durationMs: 5000 });
+          this.showBubble(`哼，本猫 ${this.pet.name} 上线监督啦！`, { title: '🐾 上线啦', kind: 'normal', durationMs: 5000 });
         }
       } catch {
-        if (switchSeq === this.playSeq) {
+        if (!this.destroyed && switchSeq === this.packLoadSeq) {
           this.loadingAnim = false;
           this.showBubble('切换角色包失败，请检查网络后重试~', { title: '⚠️ 切换失败', kind: 'waiting', durationMs: 5000 });
         }
@@ -1109,8 +1610,16 @@
     updateConfig(nextPet) {
       const packChanged = this.pet.pack !== nextPet.pack;
       const sizeChanged = this.pet.size !== nextPet.size;
+      const roamTurnedOn = !this.pet.roamEnabled && nextPet.roamEnabled;
+      const roamTurnedOff = this.pet.roamEnabled && !nextPet.roamEnabled;
       this.pet = nextPet;
+      if (this.audioEl) {
+        if (!nextPet.soundEnabled) this.stopAudio();
+        else this.audioEl.volume = nextPet.soundVolume ?? 0.65;
+      }
       if (sizeChanged) this.applySize(nextPet.size);
+      if (roamTurnedOn) this.nextRoamAt = Math.min(this.nextRoamAt, Date.now() + 2500);
+      if (roamTurnedOff) this.cancelRoam(true);
       if (packChanged) void this.loadPack(nextPet.pack, true);
     }
 
@@ -1175,18 +1684,31 @@
         this.syncTransform();
       }
 
-      // 2. Roaming
-      if (this.roaming && !this.dragging && !this.inAir && !this.sleeping) {
-        const diff = this.roamTargetX - this.x;
-        const stepX = this.roamSpeed * dt;
-        if (Math.abs(diff) <= stepX) {
-          this.x = this.roamTargetX;
+      // 2. Roaming (frame-accurate eased stride synced with animation moving window)
+      if (this.roaming && !this.dragging && !this.inAir && !this.sleeping && !this.peeking) {
+        if (this.mode !== 'move' || !this.currentAnim) {
           this.roaming = false;
         } else {
-          this.x += Math.sign(diff) * stepX;
-          this.facing = diff < 0 ? 'left' : 'right';
+          const factor = this.getMoveFrameFactor(this.currentAnim, this.frameIndex);
+          if (factor > 0) {
+            const diff = this.roamTargetX - this.x;
+            const stepX = this.roamSpeed * factor * dt;
+            if (Math.abs(diff) <= stepX) {
+              this.x = this.roamTargetX;
+              this.roaming = false;
+              this.syncTransform();
+              // Return to idle immediately if loop-style move OR if too many move frames remain before stop-phase
+              const endF = this.getMoveEndFrame(this.currentAnim);
+              if (endF < 0 || endF - this.frameIndex > 18) {
+                void this.returnToIdle();
+              }
+            } else {
+              this.x += Math.sign(diff) * stepX;
+              this.facing = diff < 0 ? 'left' : 'right';
+              this.syncTransform();
+            }
+          }
         }
-        this.syncTransform();
       }
 
       // 3. Scheduler
@@ -1203,19 +1725,32 @@
           } else if (this.pet.balanceEnabled && wall >= this.nextBalanceAt && telemetry?.quota) {
             this.nextBalanceAt = wall + ((config?.timing?.balanceSec || 900) * 1000);
             this.showBalanceFeedback(telemetry.quota);
+          } else if (this.pet.roamEnabled && !this.peeking && wall >= this.nextRoamAt) {
+            void this.startRoam(false);
           } else if (this.pet.whisperEnabled && wall >= this.nextWhisperAt) {
-            const wSec = config?.timing?.whisperSec || 28;
-            this.nextWhisperAt = wall + Math.round(wSec * 1000 * (0.8 + Math.random() * 0.5));
+            this.nextWhisperAt = this.computeNextWhisperAt(wall);
             this.triggerWhisper();
           } else if (this.nextActionAt > 0 && wall >= this.nextActionAt) {
             this.scheduleNextAction();
-            const r = Math.random();
-            if (r < 0.28 && this.pet.roamEnabled) this.startRoam();
-            else if (r < 0.78) this.triggerRandomCasual();
-            else {
-              const turnId = pick(this.pack?.pools?.turn);
-              if (turnId) void this.playAnim(turnId, { loop: false, mode: 'casual', onComplete: () => this.returnToIdle() });
-              else this.triggerRandomCasual();
+            if (this.peeking) {
+              this.triggerRandomCasual();
+            } else {
+              const r = Math.random();
+              if (r < 0.72) this.triggerRandomCasual();
+              else {
+                const turnId = pick(this.pack?.pools?.turn);
+                if (turnId) void this.playAnim(turnId, { loop: false, mode: 'casual', onComplete: () => this.returnToIdle() });
+                else this.triggerRandomCasual();
+              }
+            }
+          }
+        } else if (this.mode === 'work' && this.poseScheduler && this.lastWorkStatus !== 'waiting' && wall >= this.turnRewardUntil) {
+          const rot = this.poseScheduler.tickPending(wall);
+          if (rot.allow) {
+            const aid = this.pickPhaseAnim(rot.phase);
+            if (aid) {
+              this.poseScheduler.markPlayed(aid, wall);
+              void this.playAnim(aid, { loop: true, mode: 'work' });
             }
           }
         }
@@ -1226,43 +1761,51 @@
         const anim = this.currentAnim;
         const frameDur = 1000 / (anim.fps || 12);
         this.frameAccumMs += dtMs;
+        const stopFrame = !this.animLoop && this.animEndFrame >= 0
+          ? Math.min(anim.frameCount - 1, this.animEndFrame)
+          : anim.frameCount - 1;
         while (this.frameAccumMs >= frameDur) {
           this.frameAccumMs -= frameDur;
           this.frameIndex += 1;
-          if (this.frameIndex >= anim.frameCount) {
-            if (this.animLoop) {
-              this.frameIndex = 0;
-            } else {
-              this.frameIndex = anim.frameCount - 1;
-              const cb = this.onAnimComplete;
-              this.onAnimComplete = null;
-              if (cb) { cb(); break; }
+          if (this.animLoop && this.animLoopRange) {
+            if (this.frameIndex > this.animLoopRange[1]) {
+              this.frameIndex = this.animLoopRange[0];
             }
+          } else if (this.animLoop) {
+            if (this.frameIndex >= anim.frameCount) {
+              this.frameIndex = 0;
+            }
+          } else if (this.frameIndex > stopFrame) {
+            this.frameIndex = stopFrame;
+            const cb = this.onAnimComplete;
+            this.onAnimComplete = null;
+            if (cb) { cb(); break; }
           }
         }
         const needFlip = this.facing !== (anim.facing || 'left') && this.mode === 'move';
-        const drawSig = `${this.pack?.id || ''}|${anim.id}|${this.frameIndex}|${needFlip ? 1 : 0}`;
-        if (drawSig !== this.lastDrawSig && this.currentAnim === anim) {
-          this.lastDrawSig = drawSig;
-          const r = Math.floor(this.frameIndex / anim.columns);
-          const c = this.frameIndex % anim.columns;
-          const sx = c * anim.frameWidth;
-          const sy = r * anim.frameHeight;
-          this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-          if (needFlip) {
-            this.ctx.save();
-            this.ctx.translate(this.canvas.width, 0);
-            this.ctx.scale(-1, 1);
-            this.ctx.drawImage(this.currentImg, sx, sy, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
-            this.ctx.restore();
-          } else {
-            this.ctx.drawImage(this.currentImg, sx, sy, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
-          }
+        const curPackId = this.pack?.id || '';
+        if (
+          this.currentAnim === anim &&
+          (this.lastDrawFrame !== this.frameIndex ||
+            this.lastDrawFlip !== needFlip ||
+            this.lastDrawAnimId !== anim.id ||
+            this.lastDrawPackId !== curPackId)
+        ) {
+          this.drawFrame(anim, this.currentImg, this.frameIndex, needFlip);
         }
       }
     }
 
     destroy() {
+      this.destroyed = true;
+      this.packLoadSeq += 1;
+      this.playSeq += 1;
+      this.onAnimComplete = null;
+      this.cancelRoam(false);
+      if (draggingActor === this) draggingActor = null;
+      this.resetPetRub();
+      if (this.shockTimer) { clearTimeout(this.shockTimer); this.shockTimer = null; }
+      if (this.squishTimer) { clearTimeout(this.squishTimer); this.squishTimer = null; }
       this.stopAudio();
       this.hideBubble();
       this.el.remove();
@@ -1274,10 +1817,10 @@
     const list = [...actors.values()];
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      if (a.dragging || a.sleeping || wall - a.lastHitAt < 450) continue;
+      if (a.dragging || a.sleeping || a.peeking || wall - a.lastHitAt < 450) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (b.dragging || b.sleeping || wall - b.lastHitAt < 450) continue;
+        if (b.dragging || b.sleeping || b.peeking || wall - b.lastHitAt < 450) continue;
         const aCx = a.x + a.spriteW / 2;
         const aCy = a.y + a.spriteH / 2;
         const bCx = b.x + b.spriteW / 2;
@@ -1303,6 +1846,7 @@
           b.x -= nx * push; b.y -= ny * push;
           a.vx += (impJ / mA) * nx; a.vy += (impJ / mA) * ny;
           b.vx -= (impJ / mB) * nx; b.vy -= (impJ / mB) * ny;
+          a.cancelRoam(false); b.cancelRoam(false);
           a.inAir = true; b.inAir = true;
           a.lastHitAt = wall; b.lastHitAt = wall;
           a.squish(150); b.squish(150);
@@ -1316,6 +1860,7 @@
     if (!config) return;
     const vis = config.desktopVisible !== false;
     stageEl.classList.toggle('is-hidden', !vis);
+    if (!vis) cancelDrag();
     const activePets = (config.pets || []).filter((p) => p.enabled !== false);
     const ids = new Set(activePets.map((p) => p.id));
 
@@ -1352,6 +1897,7 @@
     draggingActor = null;
     a.dragging = false;
     a.dragMoved = false;
+    a.draggedFromPeek = null;
     if (!a.sleeping) a.returnToIdle();
   }
 
@@ -1364,36 +1910,62 @@
     e.preventDefault();
     e.stopPropagation();
     draggingActor = hit;
+    hit.cancelRoam(false);
+    hit.resetPetRub();
     hit.dragging = true;
     hit.dragMoved = false;
     hit.inAir = false;
-    hit.roaming = false;
     hit.vx = 0;
     hit.vy = 0;
     hit.dragStartX = e.clientX;
     hit.dragStartY = e.clientY;
     hit.dragOrigX = hit.x;
     hit.dragOrigY = hit.y;
+    hit.draggedFromPeek = hit.peeking || null;
     hit.dragSamples = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
     hit.squish(120);
   };
 
   const onMouseMove = (e) => {
-    if (!draggingActor) return;
+    if (lastMousePosX < 0 || Math.hypot(e.clientX - lastMousePosX, e.clientY - lastMousePosY) >= 4) {
+      lastMousePosX = e.clientX;
+      lastMousePosY = e.clientY;
+      lastMouseMoveAt = Date.now();
+    }
+    if (!draggingActor) {
+      if (menuEl || e.buttons !== 0 || !config || config.desktopVisible === false) return;
+      const nowMs = Date.now();
+      if (nowMs - lastHoverCheckAt < 55) return;
+      lastHoverCheckAt = nowMs;
+      for (const actor of actors.values()) {
+        actor.handleHeadRub(e.clientX, e.clientY, nowMs);
+      }
+      return;
+    }
     if ((e.buttons & 1) === 0) { cancelDrag(); return; }
     const a = draggingActor;
     const dx = e.clientX - a.dragStartX;
     const dy = e.clientY - a.dragStartY;
     if (!a.dragMoved && Math.hypot(dx, dy) >= 6) {
       a.dragMoved = true;
+      if (a.peeking) {
+        const wasSide = a.peeking;
+        a.peeking = null;
+        a.el.classList.remove('is-peeking-left', 'is-peeking-right');
+        a.wrapEl.classList.remove('is-peeking-left', 'is-peeking-right');
+        const { minX, maxX } = a.getEdges();
+        a.dragOrigX = wasSide === 'left' ? Math.min(maxX, minX + 24) : Math.max(minX, maxX - 24);
+        a.dragStartX = e.clientX;
+        a.dragStartY = e.clientY;
+      }
       if (!a.sleeping) {
         const dragId = pick(a.pack?.pools?.drag);
         if (dragId) void a.playAnim(dragId, { loop: true, mode: 'drag' });
       }
     }
     if (!a.dragMoved) return;
-    a.x = a.dragOrigX + dx;
-    a.y = a.dragOrigY + dy;
+    a.x = a.dragOrigX + (e.clientX - a.dragStartX);
+    a.y = a.dragOrigY + (e.clientY - a.dragStartY);
     a.clampToViewport();
     a.syncTransform();
     const now = performance.now();
@@ -1410,14 +1982,42 @@
     draggingActor = null;
     a.dragging = false;
     if (!a.dragMoved) {
-      if (a.sleeping) {
-        a.wakeUp();
+      const nowClick = Date.now();
+      if (a.peeking) {
+        a.exitPeek(true);
+      } else if (a.sleeping) {
+        if (nowClick - a.lastSleepTapAt <= 3600) {
+          a.lastSleepTapAt = 0;
+          sfxPlayer.play('pet');
+          a.wakeUp();
+        } else {
+          a.lastSleepTapAt = nowClick;
+          a.squish(150);
+          sfxPlayer.play('poke');
+          a.showBubble(pickQuote('sleepMumble', SLEEP_MUMBLE_WAKE_LINES), {
+            title: '💤 迷糊梦话（再点一下叫醒）', kind: 'sleep', durationMs: 3600
+          });
+        }
       } else {
+        a.pokeTimestamps = a.pokeTimestamps.filter((t) => nowClick - t <= 6000);
+        a.pokeTimestamps.push(nowClick);
+        const isWorking = a.mode === 'work';
+        const poutThreshold = isWorking ? 3 : 5;
+        if (a.pokeTimestamps.length >= poutThreshold) {
+          a.pokeTimestamps = [];
+          a.triggerPout();
+          return;
+        }
         a.squish(220);
+        sfxPlayer.play('poke');
         spawnParticles(e.clientX, e.clientY, 4);
-        const clickId = pick(a.pack?.pools?.clicks);
-        if (clickId) void a.playAnim(clickId, { loop: false, mode: 'click', onComplete: () => a.returnToIdle() });
-        a.showBubble(pick(CLICK_LINES), { title: `🐾 ${a.pet.name}`, kind: 'normal', durationMs: 4500 });
+        if (isWorking) {
+          a.showBubble(pickQuote('busyPoke', BUSY_POKE_LINES), { title: `⚡ ${a.pet.name}`, kind: 'work', durationMs: 3200 });
+        } else {
+          const clickId = pick(a.pack?.pools?.clicks);
+          if (clickId) void a.playAnim(clickId, { loop: false, mode: 'click', onComplete: () => a.returnToIdle() });
+          a.showBubble(pickQuote('click', CLICK_LINES), { title: `🐾 ${a.pet.name}`, kind: 'normal', durationMs: 4500 });
+        }
       }
       return;
     }
@@ -1429,6 +2029,19 @@
       const dt = Math.max(0.016, (last.t - first.t) / 1000);
       vx = ((last.x - first.x) / dt) * (phys.throwPower || 1.0);
       vy = ((last.y - first.y) / dt) * (phys.throwPower || 1.0);
+    }
+    const { minX, maxX } = a.getEdges();
+    const fromSide = a.draggedFromPeek;
+    a.draggedFromPeek = null;
+    if (!a.sleeping && Math.abs(vx) < 280 && Math.abs(vy) < 420) {
+      if (a.x <= minX + 18 && fromSide !== 'left') {
+        a.enterPeek('left');
+        return;
+      }
+      if (a.x >= maxX - 18 && fromSide !== 'right') {
+        a.enterPeek('right');
+        return;
+      }
     }
     a.vx = Math.max(-2400, Math.min(2400, vx));
     a.vy = Math.max(-2400, Math.min(2400, vy));
@@ -1483,7 +2096,8 @@
   window.addEventListener('keydown', onKeyDown);
   document.addEventListener('visibilitychange', onVisChange);
 
-  // ---- Main Loop ----
+  // ---- Main Loop (adaptive: 60fps during motion, ~13fps when all actors are idle) ----
+  const IDLE_TICK_MS = 75;
   function stopLoop() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
   }
@@ -1495,12 +2109,24 @@
   function tick(now) {
     rafId = 0;
     if (!alive || document.hidden || (config && config.desktopVisible === false)) return;
-    const dtMs = Math.min(50, Math.max(1, now - lastTs));
+    let hasMotion = false;
+    for (const actor of actors.values()) {
+      if (actor.inAir || actor.roaming || actor.dragging) {
+        hasMotion = true;
+        break;
+      }
+    }
+    const elapsed = now - lastTs;
+    if (!hasMotion && elapsed < IDLE_TICK_MS) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    const dtMs = hasMotion ? Math.min(50, Math.max(1, elapsed)) : Math.min(120, Math.max(1, elapsed));
     const dt = dtMs / 1000;
     lastTs = now;
     const wall = Date.now();
     for (const actor of actors.values()) actor.step(dtMs, dt, wall);
-    resolveCollisions(wall);
+    if (hasMotion) resolveCollisions(wall);
     rafId = requestAnimationFrame(tick);
   }
 
@@ -1514,9 +2140,13 @@
     if (cmd.action === 'notify') {
       try {
         if (typeof Notification === 'function' && Notification.permission === 'granted') {
-          new Notification(cmd.title || '桌宠提醒', { body: cmd.body || '' });
+          new Notification(cmd.title || '墨璃提醒', { body: cmd.body || '' });
         }
       } catch {}
+      return;
+    }
+    if (cmd.action === 'compaction') {
+      sfxPlayer.play('compaction');
       return;
     }
     for (const [id, actor] of actors.entries()) {
@@ -1524,13 +2154,24 @@
       if (cmd.action === 'play' && cmd.animId) actor.playManual(cmd.animId, cmd.text);
       else if (cmd.action === 'say' && cmd.text) {
         actor.showBubble(cmd.text, {
-          title: cmd.title || (cmd.kind === 'todo' ? '📝 待办提醒' : `💬 ${actor.pet.name}`),
+          title: cmd.title || `💬 ${actor.pet.name}`,
           kind: cmd.kind === 'waiting' ? 'waiting' : 'normal'
         });
       } else if (cmd.action === 'whisper') actor.triggerWhisper(cmd.text);
       else if (cmd.action === 'sleep') actor.enterSleep();
       else if (cmd.action === 'wake') actor.wakeUp();
+      else if (cmd.action === 'roam-now') void actor.startRoam(true);
+      else if (cmd.action === 'toggle-peek') actor.togglePeek();
       else if (cmd.action === 'reset-pos') actor.resetPosition();
+      else if (cmd.action === 'hook-error') actor.triggerHookError(cmd.toolName, cmd.error);
+      else if (cmd.action === 'hook-phase') actor.triggerHookPhase(cmd.phase, cmd.toolName, cmd.hadError);
+      else if (cmd.action === 'hook-turn-complete') actor.triggerTurnReward(cmd.reward, cmd.toolCount, cmd.durationMs, cmd.tokenDelta);
+      else if (cmd.action === 'reset-hype') actor.triggerResetHype(cmd.refilled);
+      else if (cmd.action === 'hook-session-start') {
+        if (!actor.sleeping && actor.pet.workStatusEnabled) {
+          actor.showBubble(pickQuote('sessionStart', HOOK_SESSION_LINES), { title: `🐾 ${actor.pet.name}`, kind: 'normal', durationMs: 4500 });
+        }
+      }
       else if (cmd.action === 'check-balance') actor.showBalanceFeedback(cmd.quota);
       else if (cmd.action === 'check-weather' && cmd.weather) {
         const w = cmd.weather;
@@ -1541,28 +2182,52 @@
     }
   }
 
+  // ---- Composer Token/s Indicator (mounted inside our own #agy-dsh-pet-stage, anchored 4px left of 极速; zero React DOM mutation) ----
+  const tokenSpeedWidget = typeof petMods.createTokenSpeedWidget === 'function'
+    ? petMods.createTokenSpeedWidget({ STAGE_ID, TPS_BADGE_ID, getAlive: () => alive, getConfig: () => config, apiGet })
+    : { init: () => {}, onTelemetry: () => {}, onConfig: () => {}, destroy: () => {} };
+
   function connectSSE() {
     if (!alive) return;
     if (eventSource) { try { eventSource.close(); } catch {} eventSource = null; }
-    const es = new EventSource(`${SERVER_URL}/api/events`);
+    const sseUrl = API_TOKEN
+      ? `${SERVER_URL}/api/events?token=${encodeURIComponent(API_TOKEN)}`
+      : `${SERVER_URL}/api/events`;
+    const es = new EventSource(sseUrl);
     eventSource = es;
+    const safeJson = (raw) => { try { return JSON.parse(raw); } catch { return null; } };
     es.addEventListener('init', (e) => {
-      const d = JSON.parse(e.data);
+      const d = safeJson(e.data);
+      if (!d) return;
       config = d.config;
       telemetry = d.telemetry;
+      if (d.customQuotes) customQuotes = d.customQuotes;
       syncActors();
+      tokenSpeedWidget.onConfig();
+      tokenSpeedWidget.onTelemetry(telemetry);
       for (const a of actors.values()) a.handleWorkStatus(telemetry);
     });
+    es.addEventListener('custom-quotes', (e) => {
+      const d = safeJson(e.data);
+      if (d) customQuotes = d;
+    });
     es.addEventListener('config', (e) => {
-      config = JSON.parse(e.data);
+      const d = safeJson(e.data);
+      if (!d) return;
+      config = d;
       syncActors();
+      tokenSpeedWidget.onConfig();
     });
     es.addEventListener('telemetry', (e) => {
-      telemetry = JSON.parse(e.data);
+      const d = safeJson(e.data);
+      if (!d) return;
+      telemetry = d;
+      tokenSpeedWidget.onTelemetry(telemetry);
       for (const a of actors.values()) a.handleWorkStatus(telemetry);
     });
     es.addEventListener('command', (e) => {
-      handleCommand(JSON.parse(e.data));
+      const d = safeJson(e.data);
+      if (d) handleCommand(d);
     });
     es.onerror = () => {
       try { es.close(); } catch {}
@@ -1576,10 +2241,54 @@
     };
   }
 
+  // ---- Surgical "新" / "New" badge tagger for native model selector (zero DOM mutation) ----
+  const modelMenuEnhancer = (() => {
+    let obs = null;
+    function scanPanel(root) {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      const panel = root.matches && root.matches('[data-testid="model-selector-panel"]')
+        ? root
+        : root.querySelector('[data-testid="model-selector-panel"]');
+      if (!panel) return;
+      const badges = panel.querySelectorAll(
+        '[data-testid="model-selector-effort-group-row"] > span:first-child > div.rounded-full,' +
+        '[data-testid="model-selector-orchestrator"] > span:first-child > div.rounded-full'
+      );
+      for (const el of badges) {
+        const txt = String(el.textContent || '').trim();
+        if (/^(新|new)$/i.test(txt)) {
+          el.setAttribute('data-agypet-new-badge', '1');
+        }
+      }
+    }
+    function init() {
+      scanPanel(document.body);
+      if (typeof MutationObserver !== 'function') return;
+      obs = new MutationObserver((muts) => {
+        for (const m of muts) {
+          for (const n of m.addedNodes) {
+            if (n && n.nodeType === 1) scanPanel(n);
+          }
+        }
+      });
+      obs.observe(document.body, { childList: true, subtree: false });
+    }
+    function destroy() {
+      if (obs) { obs.disconnect(); obs = null; }
+      for (const el of document.querySelectorAll('[data-agypet-new-badge="1"]')) {
+        el.removeAttribute('data-agypet-new-badge');
+      }
+    }
+    return { init, destroy };
+  })();
+
   function unmount() {
     alive = false;
     stopLoop();
     closeContextMenu();
+    sfxPlayer.destroy();
+    tokenSpeedWidget.destroy();
+    modelMenuEnhancer.destroy();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (eventSource) { try { eventSource.close(); } catch {} eventSource = null; }
     document.removeEventListener('mousedown', onMouseDown, true);
@@ -1602,5 +2311,8 @@
 
   window.__AGY_DSH_PET_UNMOUNT__ = unmount;
   window.__AGY_DSH_PET_INSTANCE__ = { alive: true, serverUrl: SERVER_URL, buildId: BUILD_ID };
+  tokenSpeedWidget.init();
+  modelMenuEnhancer.init();
   connectSSE();
 })();
+

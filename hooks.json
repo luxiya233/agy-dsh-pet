@@ -1,0 +1,45 @@
+{
+  "agy-dsh-pet-events": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "command": "node scripts/hook-bridge.cjs SessionStart",
+        "timeout": 3,
+        "type": "command"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "command": "node scripts/hook-bridge.cjs PreInvocation",
+        "timeout": 3,
+        "type": "command"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "node scripts/hook-bridge.cjs PostToolUse",
+            "timeout": 3,
+            "type": "command"
+          }
+        ],
+        "matcher": ".*"
+      }
+    ],
+    "PostInvocation": [
+      {
+        "command": "node scripts/hook-bridge.cjs PostInvocation",
+        "timeout": 3,
+        "type": "command"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "node scripts/hook-bridge.cjs Stop",
+        "timeout": 3,
+        "type": "command"
+      }
+    ]
+  }
+}

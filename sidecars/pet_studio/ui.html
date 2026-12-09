@@ -5,267 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AGY 灵动桌宠控制台</title>
   <!--__BOOT__-->
-  <style>
-    :root {
-      --bg: #0f1220;
-      --card: #171b2e;
-      --card2: #1e243d;
-      --border: rgba(167, 139, 250, 0.22);
-      --text: #eef1ff;
-      --muted: #98a2c8;
-      --accent: #8b5cf6;
-      --accent2: #ec4899;
-      --ok: #10b981;
-      --warn: #f59e0b;
-      --danger: #ef4444;
-    }
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-      font-size: 13px;
-      line-height: 1.45;
-    }
-    .app {
-      max-width: 780px;
-      margin: 0 auto;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .header {
-      background: linear-gradient(135deg, rgba(139,92,246,0.22), rgba(236,72,153,0.14));
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .header-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .brand-title {
-      font-size: 16px;
-      font-weight: 800;
-      letter-spacing: 0.2px;
-    }
-    .brand-sub {
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .pill-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      background: rgba(255,255,255,0.06);
-      border: 1px solid rgba(255,255,255,0.1);
-      color: var(--text);
-    }
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--muted);
-    }
-    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-    .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
-    .btn {
-      appearance: none;
-      border: 1px solid var(--border);
-      background: var(--card2);
-      color: var(--text);
-      padding: 6px 11px;
-      border-radius: 9px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .btn:hover { background: rgba(139,92,246,0.28); border-color: var(--accent); }
-    .btn.primary {
-      background: linear-gradient(135deg, var(--accent), #6366f1);
-      border-color: transparent;
-      color: #fff;
-    }
-    .btn.primary:hover { filter: brightness(1.1); }
-    .btn.danger {
-      background: rgba(239,68,68,0.16);
-      border-color: rgba(239,68,68,0.4);
-      color: #fca5a5;
-    }
-    .btn.sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
-    .tabs {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 6px;
-      background: var(--card);
-      padding: 5px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-    }
-    .tab {
-      border: 0;
-      background: transparent;
-      color: var(--muted);
-      padding: 7px 6px;
-      border-radius: 8px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .tab.active {
-      background: linear-gradient(135deg, rgba(139,92,246,0.38), rgba(236,72,153,0.25));
-      color: #fff;
-    }
-    .panel { display: none; flex-direction: column; gap: 10px; }
-    .panel.active { display: flex; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .card-title { font-weight: 800; font-size: 13.5px; }
-    .row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .grid2 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 8px;
-    }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .field label { font-size: 11.5px; color: var(--muted); }
-    input[type="text"], input[type="datetime-local"], select {
-      width: 100%;
-      padding: 7px 9px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
-      font-size: 12.5px;
-      outline: none;
-    }
-    input[type="text"]:focus, select:focus { border-color: var(--accent); }
-    input[type="range"] { width: 100%; accent-color: var(--accent); }
-    .toggles {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 9px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      border: 1px solid var(--border);
-      background: rgba(255,255,255,0.03);
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .chip.on {
-      background: rgba(139,92,246,0.28);
-      border-color: var(--accent);
-      color: #fff;
-      font-weight: 600;
-    }
-    .action-group {
-      border-top: 1px solid rgba(255,255,255,0.06);
-      padding-top: 8px;
-    }
-    .action-group-title {
-      font-size: 11.5px;
-      font-weight: 700;
-      color: #c4b5fd;
-      margin-bottom: 6px;
-    }
-    .action-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-    }
-    .action-btn {
-      padding: 4px 8px;
-      border-radius: 7px;
-      border: 1px solid rgba(255,255,255,0.1);
-      background: var(--card2);
-      color: var(--text);
-      font-size: 11.5px;
-      cursor: pointer;
-    }
-    .action-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .todo-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 7px 9px;
-      border-radius: 9px;
-      background: var(--card2);
-      border: 1px solid rgba(255,255,255,0.06);
-    }
-    .todo-item.done .todo-txt { text-decoration: line-through; opacity: 0.5; }
-    .toast {
-      position: fixed;
-      right: 14px;
-      bottom: 14px;
-      background: #1e1b4b;
-      border: 1px solid var(--accent);
-      color: #fff;
-      padding: 8px 12px;
-      border-radius: 10px;
-      font-size: 12px;
-      opacity: 0;
-      transform: translateY(8px);
-      transition: all 0.2s ease;
-      pointer-events: none;
-      z-index: 99;
-    }
-    .toast.show { opacity: 1; transform: translateY(0); }
-  </style>
+  <link rel="stylesheet" href="/ui.css" />
 </head>
 <body>
   <div class="app">
@@ -279,6 +19,7 @@
           </div>
         </div>
         <div class="pill-row">
+          <button class="btn sm" id="btn-theme-toggle" title="切换浅色/暗色主题">🌙</button>
           <button class="btn primary sm" id="btn-desktop-toggle">挂载桌宠</button>
           <button class="btn sm" id="btn-visible-toggle">显示/隐藏</button>
           <button class="btn danger sm" id="btn-desktop-stop">卸载浮层</button>
@@ -297,14 +38,15 @@
         <button class="btn sm" data-cmd="check-weather">🌤️ 查天气</button>
         <button class="btn sm" data-cmd="sleep">🌙 去睡觉</button>
         <button class="btn sm" data-cmd="wake">☀️ 叫醒</button>
+        <button class="btn sm" data-cmd="toggle-peek">👀 缩边偷看</button>
       </div>
     </div>
 
     <div class="tabs">
       <button class="tab active" data-tab="pets">🐾 我的桌宠</button>
       <button class="tab" data-tab="actions">🎬 动作点播</button>
-      <button class="tab" data-tab="todos">📝 待办&喊话</button>
       <button class="tab" data-tab="settings">⚙️ 物理设置</button>
+      <button class="tab" data-tab="doctor">🩺 插件体检</button>
     </div>
 
     <!-- Tab 1: Pets -->
@@ -316,6 +58,13 @@
         <div class="row">
           <select id="add-pack-select" style="flex:1;min-width:160px;"></select>
           <button class="btn primary" id="btn-add-pet">+ 领养一只</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">📣 让桌宠开口说一句话</span></div>
+        <div class="row">
+          <input type="text" id="say-input" placeholder="输入想让桌宠冒泡说的话…" style="flex:1;" />
+          <button class="btn primary" id="btn-say">发送</button>
         </div>
       </div>
       <div id="pets-list" style="display:flex;flex-direction:column;gap:10px;"></div>
@@ -338,30 +87,7 @@
       </div>
     </div>
 
-    <!-- Tab 3: Todos & Say -->
-    <div class="panel" id="panel-todos">
-      <div class="card">
-        <div class="card-head"><span class="card-title">📣 让桌宠开口说一句话</span></div>
-        <div class="row">
-          <input type="text" id="say-input" placeholder="输入想让桌宠冒泡说的话…" style="flex:1;" />
-          <button class="btn primary" id="btn-say">发送</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><span class="card-title">📝 桌面待办提醒（临近到期自动冒泡）</span></div>
-        <div class="grid2">
-          <input type="text" id="todo-text" placeholder="要记住的事…" />
-          <input type="datetime-local" id="todo-due" />
-        </div>
-        <div class="row" style="justify-content:flex-end;">
-          <button class="btn primary sm" id="btn-add-todo">+ 添加待办</button>
-        </div>
-        <div id="todos-list" style="display:flex;flex-direction:column;gap:6px;"></div>
-      </div>
-    </div>
-
-    <!-- Tab 4: Physics & Settings -->
+    <!-- Tab 3: Physics & Settings -->
     <div class="panel" id="panel-settings">
       <div class="card">
         <div class="card-head"><span class="card-title">🏀 物理与抛掷手感</span></div>
@@ -408,6 +134,23 @@
         </div>
       </div>
     </div>
+
+    <!-- Tab 4: Sidecar Connection Doctor -->
+    <div class="panel" id="panel-doctor">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">🩺 Sidecar 连接体检 & 僵死清理</span>
+          <span class="badge" id="doc-summary-badge">按需扫描 · 零后台开销</span>
+        </div>
+        <div class="row">
+          <button class="btn primary sm" id="btn-doc-scan">🔍 立即体检</button>
+          <button class="btn sm" id="btn-doc-reload-stuck">🩹 刷新卡死面板</button>
+        </div>
+        <div id="doc-list" style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+          <div style="font-size:12px;color:var(--muted);">点击「立即体检」扫描当前所有插件 Sidecar 的端口连接数（Chromium 单源上限 6 条）与内存占用。</div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -442,9 +185,19 @@
     async function api(url, opts = {}) {
       const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
       if (bootInfo.token) headers['X-Sidecar-Token'] = bootInfo.token;
-      const res = await fetch(url, { ...opts, headers });
-      return res.json();
+      try {
+        const res = await fetch(url, { ...opts, headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, status: res.status, error: data.error || `HTTP ${res.status}`, ...data };
+        }
+        return data;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : '网络请求失败' };
+      }
     }
+
+    let settingsDirty = false;
 
     // Tabs
     document.querySelectorAll('.tab').forEach((btn) => {
@@ -454,7 +207,29 @@
         btn.classList.add('active');
         document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
         if (btn.dataset.tab === 'actions') void loadSelectedPackActions();
+        if (btn.dataset.tab === 'doctor') void runDoctorScan();
       });
+    });
+
+    // Theme toggle (light/dark, persisted in localStorage)
+    const themeBtn = document.getElementById('btn-theme-toggle');
+    function applyTheme(mode) {
+      const root = document.documentElement;
+      if (mode === 'dark' || mode === 'light') {
+        root.dataset.theme = mode;
+      } else {
+        delete root.dataset.theme;
+      }
+      const isDark = root.dataset.theme === 'dark' ||
+        (!root.dataset.theme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (themeBtn) themeBtn.textContent = isDark ? '☀️' : '🌙';
+    }
+    try { applyTheme(localStorage.getItem('agypetTheme') || 'light'); } catch { applyTheme('light'); }
+    themeBtn?.addEventListener('click', () => {
+      const curDark = document.documentElement.dataset.theme === 'dark';
+      const next = curDark ? 'light' : 'dark';
+      try { localStorage.setItem('agypetTheme', next); } catch {}
+      applyTheme(next);
     });
 
     // Header buttons
@@ -538,7 +313,7 @@
         return `
           <div class="card" data-pet-id="${esc(pet.id)}">
             <div class="card-head">
-              <span class="card-title">🐾 ${esc(pet.name)} <span style="font-weight:400;color:var(--muted);font-size:11px;">(${esc(pet.id)})</span></span>
+              <span class="card-title">🐾 ${esc(pet.name)} <span style="font-weight:400;color:var(--muted);font-size:12px;">(${esc(pet.id)})</span></span>
               <div class="pill-row">
                 <button class="btn sm" data-pet-say="${esc(pet.id)}">戳一下说话</button>
                 ${pets.length > 1 ? `<button class="btn danger sm" data-pet-del="${esc(pet.id)}">移除</button>` : ''}
@@ -550,8 +325,8 @@
                 <select data-pet-pack="${esc(pet.id)}">${packOpts}</select>
               </div>
               <div class="field">
-                <label>尺寸：<span>${esc(pet.size)}px</span></label>
-                <input type="range" min="110" max="420" step="10" value="${esc(pet.size)}" data-pet-size="${esc(pet.id)}" />
+                <label>尺寸：<span data-pet-size-val="${esc(pet.id)}">${esc(pet.size)}px</span></label>
+                <input type="range" min="110" max="480" step="10" value="${esc(pet.size)}" data-pet-size="${esc(pet.id)}" />
               </div>
             </div>
             <div class="toggles">
@@ -566,7 +341,7 @@
           const id = sel.dataset.petPack;
           const pack = sel.value;
           const hit = appState.catalog.find((c) => c.id === pack);
-          const nextName = pack === 'gemini' ? 'Gemini 猫耳娘' : (hit ? hit.name : pack);
+          const nextName = pack === 'gemini' ? '墨璃' : (hit ? hit.name : pack);
           sel.disabled = true;
           toast(`正在热切换为 ${nextName}…`);
           try {
@@ -584,10 +359,14 @@
         });
       });
       list.querySelectorAll('[data-pet-size]').forEach((rng) => {
+        rng.addEventListener('input', () => {
+          const valEl = list.querySelector(`[data-pet-size-val="${CSS.escape(rng.dataset.petSize)}"]`);
+          if (valEl) valEl.textContent = `${rng.value}px`;
+        });
         rng.addEventListener('change', async () => {
           const id = rng.dataset.petSize;
-          await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, size: Number(rng.value) }) });
-          toast(`尺寸已调整为 ${rng.value}px`);
+          const r = await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, size: Number(rng.value) }) });
+          toast(r.ok ? `尺寸已调整为 ${rng.value}px` : (`调整失败：${r.error || '未知错误'}`));
           await refreshAll();
         });
       });
@@ -671,7 +450,7 @@
     });
     document.getElementById('action-search').addEventListener('input', renderActionGroups);
 
-    // Todos & Say
+    // Say
     document.getElementById('btn-say').addEventListener('click', async () => {
       const inp = document.getElementById('say-input');
       const text = inp.value.trim();
@@ -679,52 +458,6 @@
       await api('/api/say', { method: 'POST', body: JSON.stringify({ text }) });
       inp.value = '';
       toast('已让桌宠说出来啦！');
-    });
-
-    function renderTodos() {
-      const todos = appState.data?.config?.todos || [];
-      const list = document.getElementById('todos-list');
-      if (todos.length === 0) {
-        list.innerHTML = '<div style="color:var(--muted);font-size:12px;">暂无待办事项，添加后桌宠会按到期时间冒泡提醒你~</div>';
-        return;
-      }
-      list.innerHTML = todos.map((td) => `
-        <div class="todo-item ${td.done ? 'done' : ''}">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;">
-            <input type="checkbox" ${td.done ? 'checked' : ''} data-td-toggle="${esc(td.id)}" />
-            <span class="todo-txt">${esc(td.text)}${td.dueAt ? ` <span style="color:var(--warn);font-size:11px;">(${esc(td.dueAt.replace('T', ' '))})</span>` : ''}</span>
-          </label>
-          <button class="btn danger sm" data-td-del="${esc(td.id)}">×</button>
-        </div>
-      `).join('');
-
-      list.querySelectorAll('[data-td-toggle]').forEach((chk) => {
-        chk.addEventListener('change', async () => {
-          await api(`/api/todos/${encodeURIComponent(chk.dataset.tdToggle)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ done: chk.checked })
-          });
-          await refreshAll();
-        });
-      });
-      list.querySelectorAll('[data-td-del]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          await api(`/api/todos/${encodeURIComponent(btn.dataset.tdDel)}`, { method: 'DELETE' });
-          await refreshAll();
-        });
-      });
-    }
-
-    document.getElementById('btn-add-todo').addEventListener('click', async () => {
-      const txtEl = document.getElementById('todo-text');
-      const dueEl = document.getElementById('todo-due');
-      const text = txtEl.value.trim();
-      if (!text) return;
-      await api('/api/todos', { method: 'POST', body: JSON.stringify({ text, dueAt: dueEl.value || '' }) });
-      txtEl.value = '';
-      dueEl.value = '';
-      toast('待办已添加');
-      await refreshAll();
     });
 
     // Settings
@@ -739,7 +472,7 @@
         const el = document.getElementById(id);
         el.value = v;
         document.getElementById(valId).textContent = v;
-        el.oninput = () => { document.getElementById(valId).textContent = el.value; };
+        el.oninput = () => { settingsDirty = true; document.getElementById(valId).textContent = el.value; };
       };
       bindRange('cfg-gravity', 'val-gravity', p.gravity);
       bindRange('cfg-bounce', 'val-bounce', p.bounce);
@@ -747,7 +480,9 @@
       bindRange('cfg-friction', 'val-friction', p.friction);
       bindRange('cfg-whisper', 'val-whisper', t.whisperSec);
       bindRange('cfg-bubble', 'val-bubble', t.bubbleAutoHideSec);
-      document.getElementById('cfg-city').value = cfg.weatherCity || '';
+      const cityEl = document.getElementById('cfg-city');
+      cityEl.value = cfg.weatherCity || '';
+      cityEl.oninput = () => { settingsDirty = true; };
 
       const pt = document.getElementById('physics-toggles');
       const pFlags = [
@@ -757,29 +492,35 @@
       ];
       pt.innerHTML = pFlags.map(([k, lbl, on]) => `<button type="button" class="chip ${on ? 'on' : ''}" data-pflag="${k}">${lbl}</button>`).join('');
       pt.querySelectorAll('[data-pflag]').forEach((b) => {
-        b.onclick = () => b.classList.toggle('on');
+        b.onclick = () => { settingsDirty = true; b.classList.toggle('on'); };
       });
 
       const nt = document.getElementById('notify-toggles');
       const nFlags = [
         ['autoLaunchDesktop', '🚀 随插件自动挂载桌宠', cfg.autoLaunchDesktop],
+        ['showTokenSpeed', '⚡ 输入栏显示 token/s 与缓存命中', cfg.showTokenSpeed !== false],
+        ['sfxEnabled', '🔔 Web Audio 轻音效（摸头/戳气泡/完成）', cfg.sfxEnabled !== false],
+        ['quietBubbles', '🤫 静默防刷屏气泡（90-150s）', cfg.quietBubbles !== false],
         ['enabled', '🔔 系统通知总开关', n.enabled],
         ['onTurnDone', '✨ 回合完成通知', n.onTurnDone],
         ['onWaiting', '⚠️ 等待审批通知', n.onWaiting]
       ];
       nt.innerHTML = nFlags.map(([k, lbl, on]) => `<button type="button" class="chip ${on ? 'on' : ''}" data-nflag="${k}">${lbl}</button>`).join('');
       nt.querySelectorAll('[data-nflag]').forEach((b) => {
-        b.onclick = () => b.classList.toggle('on');
+        b.onclick = () => { settingsDirty = true; b.classList.toggle('on'); };
       });
     }
 
     document.getElementById('btn-save-settings').addEventListener('click', async () => {
       const isP = (k) => document.querySelector(`[data-pflag="${k}"]`)?.classList.contains('on');
       const isN = (k) => document.querySelector(`[data-nflag="${k}"]`)?.classList.contains('on');
-      await api('/api/config', {
+      const r = await api('/api/config', {
         method: 'POST',
         body: JSON.stringify({
           autoLaunchDesktop: isN('autoLaunchDesktop'),
+          showTokenSpeed: isN('showTokenSpeed'),
+          sfxEnabled: isN('sfxEnabled'),
+          quietBubbles: isN('quietBubbles'),
           weatherCity: document.getElementById('cfg-city').value.trim(),
           physics: {
             gravity: Number(document.getElementById('cfg-gravity').value),
@@ -801,6 +542,11 @@
           }
         })
       });
+      if (!r.ok) {
+        toast(`保存失败：${r.error || '未知错误'}`);
+        return;
+      }
+      settingsDirty = false;
       toast('设置已保存并即时生效！');
       await refreshAll();
     });
@@ -808,45 +554,151 @@
     async function refreshAll() {
       const [st, cat] = await Promise.all([
         api('/api/state'),
-        appState.catalog.length > 0 ? Promise.resolve({ items: appState.catalog }) : api('/api/catalog')
+        appState.catalog.length > 0 ? Promise.resolve({ ok: true, items: appState.catalog }) : api('/api/catalog')
       ]);
+      if (!st || !st.ok) return;
       appState.data = st;
       if (cat && Array.isArray(cat.items)) appState.catalog = cat.items;
       renderHeader();
       renderPets();
-      renderTodos();
-      renderSettings();
+      if (!settingsDirty) renderSettings();
     }
 
-    // Live SSE sync (telemetry + config + desktop status)
-    try {
-      const es = new EventSource('/api/events');
-      es.addEventListener('config', (e) => {
-        if (appState.data) {
-          appState.data.config = JSON.parse(e.data);
-          renderHeader();
+    // Lightweight visibility-aware polling (avoids HTTP/1.1 6-connection pool starvation on plugin:// iframes)
+    let pollBusy = false;
+    async function pollState() {
+      if (document.hidden || pollBusy) return;
+      pollBusy = true;
+      try {
+        const st = await api('/api/state');
+        if (!st || !st.ok) return;
+        const prevVer = appState.data?.configVersion;
+        const prevCfg = prevVer === undefined && appState.data ? JSON.stringify(appState.data.config) : '';
+        appState.data = st;
+        renderHeader();
+        const cfgChanged = (st.configVersion !== undefined && prevVer !== undefined)
+          ? (st.configVersion !== prevVer)
+          : (JSON.stringify(st.config) !== prevCfg);
+        if (cfgChanged) {
           const activeEl = document.activeElement;
           const editingPetControl = activeEl && document.getElementById('pets-list')?.contains(activeEl);
           if (!editingPetControl) renderPets();
-          renderTodos();
           const editingSettings = activeEl && document.getElementById('panel-settings')?.contains(activeEl);
-          if (!editingSettings) renderSettings();
+          if (!editingSettings && !settingsDirty) renderSettings();
         }
-      });
-      es.addEventListener('telemetry', (e) => {
-        if (appState.data) {
-          appState.data.telemetry = JSON.parse(e.data);
-          renderHeader();
+      } catch {}
+      finally {
+        pollBusy = false;
+      }
+    }
+    const pollTimer = setInterval(() => { void pollState(); }, 2500);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) void pollState();
+    });
+    window.addEventListener('pagehide', () => clearInterval(pollTimer));
+
+    // ---- Sidecar Connection Doctor (on-demand only) ----
+    let docBusy = false;
+    async function runDoctorScan() {
+      if (docBusy) return;
+      docBusy = true;
+      const listEl = document.getElementById('doc-list');
+      const badgeEl = document.getElementById('doc-summary-badge');
+      const scanBtn = document.getElementById('btn-doc-scan');
+      if (scanBtn) scanBtn.disabled = true;
+      if (badgeEl) badgeEl.textContent = '扫描中…';
+      try {
+        const r = await api('/api/doctor/scan');
+        if (!r || !r.ok) {
+          if (badgeEl) badgeEl.textContent = '扫描失败';
+          if (listEl) listEl.innerHTML = `<div style="font-size:12px;color:var(--danger);">扫描失败：${esc(r && r.error || '未知错误')}</div>`;
+          return;
         }
-      });
-      es.addEventListener('desktop-status', (e) => {
-        if (appState.data) {
-          const st = JSON.parse(e.data);
-          appState.data.desktop = { ...appState.data.desktop, ...st };
-          renderHeader();
+        const items = Array.isArray(r.items) ? r.items : [];
+        const warnTxt = r.criticalCount > 0
+          ? `共 ${r.totalSidecars} 个 · ${r.criticalCount} 拥堵`
+          : r.warningCount > 0
+            ? `共 ${r.totalSidecars} 个 · ${r.warningCount} 偏高`
+            : `共 ${r.totalSidecars} 个 · 全部健康`;
+        if (badgeEl) badgeEl.textContent = warnTxt;
+        if (!listEl) return;
+        if (items.length === 0) {
+          listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">未检测到运行中的 Antigravity Sidecar 进程。</div>';
+          return;
         }
-      });
-    } catch {}
+        const statusLabel = { ok: '正常', warning: '偏高', critical: '拥堵' };
+        listEl.innerHTML = items.map((it) => {
+          const pct = Math.min(100, Math.round((Number(it.established || 0) / 6) * 100));
+          const title = it.pluginId && it.pluginId !== 'unknown'
+            ? `${it.pluginId} / ${it.sidecarId}`
+            : (it.script || `PID ${it.pid}`);
+          const canReload = Boolean(it.pluginId && it.pluginId !== 'unknown');
+          return `
+            <div class="doc-item is-${esc(it.status)}">
+              <div class="doc-head">
+                <span class="doc-name">
+                  <span>${esc(title)}</span>
+                  ${it.isSelf ? '<span class="doc-pill self">本插件</span>' : ''}
+                </span>
+                <span class="doc-pill ${esc(it.status)}">${esc(statusLabel[it.status] || '正常')}</span>
+              </div>
+              <div class="doc-bar-track"><div class="doc-bar-fill ${esc(it.status)}" style="width:${pct}%"></div></div>
+              <div class="doc-meta">
+                <span>活跃连接 <b>${it.established}</b> / 6</span>
+                <span>TIME_WAIT ${it.timeWait}</span>
+                ${it.closeWait > 0 ? `<span style="color:var(--danger);">CLOSE_WAIT ${it.closeWait}</span>` : ''}
+                <span>端口 ${it.port || '--'}</span>
+                <span>PID ${it.pid}</span>
+                <span>内存 ${it.memMB} MB</span>
+                <span>面板 ${it.iframeCount}</span>
+              </div>
+              <div class="doc-actions">
+                <span class="doc-reason">${esc(it.statusReason || '')}</span>
+                <div class="row" style="gap:6px;">
+                  ${canReload ? `<button class="btn sm" data-doc-reload="${esc(it.pluginId)}">🩹 刷新面板</button>` : ''}
+                  <button class="btn sm ${it.status === 'critical' ? 'danger' : ''}" data-doc-restart="${it.pid}" data-doc-self="${it.isSelf ? '1' : '0'}">🔄 重启清连接</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-doc-restart]').forEach((btn) => {
+          btn.onclick = async () => {
+            const pid = Number(btn.dataset.docRestart);
+            const isSelf = btn.dataset.docSelf === '1';
+            if (isSelf && !confirm('确定重启桌宠控制台自身 Sidecar？重启后约 3 秒自动恢复。')) return;
+            btn.disabled = true;
+            const res = await api('/api/doctor/restart', { method: 'POST', body: JSON.stringify({ pid }) });
+            if (res && res.ok) {
+              toast(res.message || '已触发重启');
+              if (!res.selfRestart) setTimeout(() => { void runDoctorScan(); }, 1800);
+            } else {
+              toast(`重启失败：${(res && res.error) || '未知错误'}`);
+              btn.disabled = false;
+            }
+          };
+        });
+        listEl.querySelectorAll('[data-doc-reload]').forEach((btn) => {
+          btn.onclick = async () => {
+            const pluginId = btn.dataset.docReload;
+            btn.disabled = true;
+            const res = await api('/api/doctor/reload-iframes', { method: 'POST', body: JSON.stringify({ pluginId }) });
+            toast(res && res.ok ? `已刷新 ${res.reloadedCount} 个面板` : (`刷新失败：${(res && res.error) || '未知错误'}`));
+            btn.disabled = false;
+          };
+        });
+      } finally {
+        docBusy = false;
+        if (scanBtn) scanBtn.disabled = false;
+      }
+    }
+
+    document.getElementById('btn-doc-scan')?.addEventListener('click', () => { void runDoctorScan(); });
+    document.getElementById('btn-doc-reload-stuck')?.addEventListener('click', async () => {
+      const res = await api('/api/doctor/reload-iframes', { method: 'POST', body: '{}' });
+      toast(res && res.ok ? (res.reloadedCount > 0 ? `已刷新 ${res.reloadedCount} 个卡死面板` : '当前没有发现卡死面板') : (`刷新失败：${(res && res.error) || '未知错误'}`));
+    });
 
     void refreshAll();
   })();
