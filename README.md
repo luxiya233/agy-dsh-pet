@@ -1,4 +1,4 @@
-# AGY 灵动桌宠 (`agy-dsh-pet`) v1.3.1
+# AGY 灵动桌宠 (`agy-dsh-pet`) v1.3.2
 
 面向 Google Antigravity 的**零侵入内置桌面宠物插件**（致敬 [`PC2005-cloud/dsh-pet`](https://github.com/PC2005-cloud/dsh-pet)，原生直连 [`hunmer/aboutme-pets`](https://github.com/hunmer/aboutme-pets) 9 位 Q 版模型娘 1040 个动画）。零第三方 npm 依赖，全包仅 ~380 KB。
 
@@ -15,8 +15,8 @@
 
 ### 原生直连 9 位模型娘 1040 动作
 - **9 位角色全收录**：内置 `gemini`、`dsh1`、`dsh`、`claude`、`gpt`、`qwen`、`glm`、`grok`、`kimi`。
-- **硬件加速直绘与双源缓存**：12fps Canvas 硬件加速直绘透明 WebP 精灵图，支持本地缓存与 jsDelivr / GitHub Raw 双源回退。
-- **零闪烁热切换与多宠同屏**：支持右键菜单或控制台零闪烁热切换角色，支持多宠同屏活动与弹性互撞。
+- **实时去绿边与一键预缓存**：12fps Canvas 渲染透明 WebP 精灵图，内置半透明边缘绿幕去溢色（Despill）；支持 jsDelivr / GitHub Raw 双源回退、30 天本地缓存，以及控制台一键预缓存当前角色（4 并发断点续传、随时取消或清空）。
+- **零闪烁热切换、专属人设与多宠同屏**：支持右键菜单或控制台零闪烁热切换角色、卡片内联改名与按角色分流的专属台词自称，支持多宠同屏活动与弹性互撞。
 
 ### 丝滑动作与物理互动
 - **像素级穿透与物理手感**：像素级 Alpha 精准鼠标穿透；支持左键戳一戳、连戳傲娇生气、连续摸头杀（摸太久会害羞跳开），以及拖拽悬空反馈与 Q 弹甩抛碰撞挤压。
@@ -38,7 +38,7 @@
 
 ```text
 agy-dsh-pet/
-├── plugin.json                       # 插件清单与元信息 (v1.3.1)
+├── plugin.json                       # 插件清单与元信息 (v1.3.2)
 ├── hooks.json                        # 跨平台便携 Hooks 配置
 ├── scripts/
 │   └── hook-bridge.cjs               # Hooks 事件桥接脚本

@@ -18,7 +18,8 @@ const { readConversationRealModel } = require('./lib/antigravity-model.cjs');
 const { HookTurnTracker } = require('./lib/hook-state.cjs');
 const { CustomQuotesStore } = require('./lib/custom-quotes.cjs');
 const {
-  FALLBACK_CATALOG, httpGetBuffer, resolveSafeCachePath, createAboutmeFetcher
+  FALLBACK_CATALOG, getPackDefaultName, getPackCatalogLabel,
+  httpGetBuffer, resolveSafeCachePath, createAboutmeFetcher
 } = require('./lib/aboutme-assets.cjs');
 const {
   callLanguageServerRpc, parseQuotaGroups, fetchWeatherData
@@ -52,6 +53,10 @@ const SERVER_INFO_PATH = path.join(DATA_DIR, 'server_info.json');
 const RUNTIME_PTR_PATH = path.join(PLUGIN_ROOT, 'runtime_server.json');
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,48}$/;
+// Upstream sprites with unrecoverable baked opaque chroma-key halos
+const PACK_EXCLUDED_ANIMS = {
+  gpt: new Set(['中秋赏月吃月饼'])
+};
 const fetchAboutmeAsset = createAboutmeFetcher(CACHE_DIR, writeBufferAtomic);
 
 function isSelfOrigin(origin, port) {
@@ -117,8 +122,18 @@ class AgyDshPetServer {
       process.env.ANTIGRAVITY_SIDECAR_WEB_TOKEN ||
       '';
     this.config = normalizeConfig(readJsonSafe(CONFIG_PATH));
+    let migrated = false;
+    for (const pet of this.config.pets) {
+      if (pet && typeof pet.name === 'string' && /动作包\s*$/.test(pet.name)) {
+        const nextName = getPackDefaultName(pet.pack, pet.name);
+        if (nextName && nextName !== pet.name) {
+          pet.name = nextName;
+          migrated = true;
+        }
+      }
+    }
     this.configVersion = 1;
-    if (!fs.existsSync(CONFIG_PATH)) {
+    if (migrated || !fs.existsSync(CONFIG_PATH)) {
       writeJsonAtomic(CONFIG_PATH, this.config);
     }
 
@@ -136,6 +151,8 @@ class AgyDshPetServer {
     this.mountGuardTimer = null;
     this.lastMountCheckAt = 0;
     this.packCache = new Map();
+    this.packCacheJobs = new Map();
+    this.packCacheGen = new Map();
     this.inFlightPacks = new Map();
     this.catalogCache = null;
 
@@ -205,10 +222,10 @@ class AgyDshPetServer {
             ? fromPath[1]
             : String(it.id || it.slug || it.dir || '').replace(/^pets\//, '').replace(/-pet$/i, '');
           const rawName = String(it.name || it.title || slug || '');
-          const name = slug === 'gemini' ? '墨璃（Gemini 猫耳娘）' : rawName;
           return {
             id: slug,
-            name,
+            name: getPackCatalogLabel(slug, rawName),
+            petName: getPackDefaultName(slug, rawName),
             description: String(it.description || ''),
             count: Number(it.actionCount || it.count || 0),
             avatar: it.avatar ? String(it.avatar) : 'avatar.webp'
@@ -237,7 +254,9 @@ class AgyDshPetServer {
     const loader = (async () => {
       const buf = await fetchAboutmeAsset(`pets/${clean}/actions.json`, ['pets', clean, 'actions.json'], 7 * 24 * 3600 * 1000);
       const parsed = JSON.parse(buf.toString('utf8'));
-      const rawAnims = Array.isArray(parsed.animations) ? parsed.animations : [];
+      const excludedIds = Object.prototype.hasOwnProperty.call(PACK_EXCLUDED_ANIMS, clean) ? PACK_EXCLUDED_ANIMS[clean] : null;
+      const rawAnims = (Array.isArray(parsed.animations) ? parsed.animations : [])
+        .filter((a) => !excludedIds || !excludedIds.has(String(a.id || a.name)));
       const animations = rawAnims.map((a) => {
         const ss = a.spritesheet || {};
         const audioRel = (a.sources && a.sources.audio) || (a.audio && a.audio.file) || '';
@@ -287,7 +306,7 @@ class AgyDshPetServer {
         return '';
       };
 
-      const SLEEP_IDLE_EXCLUDE_RE = /沉眠|小憩|睡觉|熟睡|睡眠|睡着|打瞌睡/;
+      const SLEEP_IDLE_EXCLUDE_RE = /沉眠|小憩|睡觉|熟睡|睡眠|睡着|打瞌睡|入睡|安睡|趴睡|午睡|打呼/;
       const idlePool = animations
         .filter((a) => a.category === '待机' && !SLEEP_IDLE_EXCLUDE_RE.test(textOf(a)))
         .map((a) => a.id);
@@ -312,6 +331,8 @@ class AgyDshPetServer {
             ]
           : null;
 
+      const clicksPool = byCat('点击回应');
+      const emotionPool = byCat('情绪反应');
       const balancePool = byCat('余额');
       const orderedBalance = [
         balancePool.find((x) => x.includes('满溢')),
@@ -321,16 +342,27 @@ class AgyDshPetServer {
         balancePool.find((x) => x.includes('如洗')),
         balancePool.find((x) => x.includes('不剩'))
       ].filter(Boolean);
+      const mergedBalance = Array.from(new Set([...orderedBalance, ...balancePool]));
 
       const workPool = byCat('工作状态');
       const workMap = {
         thinking: workPool.find((x) => x.includes('思考')) || findLike('吃Token', '思考') || workPool[0] || '',
         working: workPool.find((x) => x.includes('忙碌') || x.includes('写代码')) || findLike('写代码', '忙碌') || workPool[0] || '',
         organizing: workPool.find((x) => x.includes('归档')) || workPool[0] || '',
-        waiting: workPool.find((x) => x.includes('踱步') || x.includes('张望')) || findLike('元气挥手', '敲击桌面') || '',
-        done: workPool.find((x) => x.includes('庆祝') || x.includes('雀跃')) || findLike('开心跃动') || '',
-        error: workPool.find((x) => x.includes('叹气') || x.includes('冒汗')) || findLike('气急败坏', '被吓一跳') || ''
+        waiting: workPool.find((x) => /踱步|张望|等待/.test(x)) || findLike('元气挥手', '敲击桌面') || workPool[0] || clicksPool[0] || '',
+        done: workPool.find((x) => /庆祝|雀跃|完成|胜利/.test(x)) || findLike('开心跃动', '欢呼') || clicksPool[0] || workPool[0] || '',
+        error: workPool.find((x) => /叹气|冒汗|报错|慌|委屈/.test(x)) || findLike('气急败坏', '被吓一跳', '傲娇生气') || emotionPool[0] || clicksPool[0] || ''
       };
+
+      const impactCandidates = Array.from(
+        new Set([findLike('被吓一跳'), findLike('重力下蹲'), findLike('傲娇生气'), ...emotionPool].filter(Boolean))
+      );
+      const impactsPool = impactCandidates.length > 0 ? impactCandidates : clicksPool.slice(0, 2);
+
+      const NON_CASUAL_CATS = new Set(['待机', '转向', '移动', '拖拽', '点击回应', '工作状态', '余额', '碎碎念', '情绪反应', '睡觉', '睡眠']);
+      const casualPool = animations
+        .filter((a) => !NON_CASUAL_CATS.has(a.category) && !SLEEP_IDLE_EXCLUDE_RE.test(textOf(a)))
+        .map((a) => a.id);
 
       const categoriesMap = {};
       for (const a of animations) {
@@ -355,7 +387,7 @@ class AgyDshPetServer {
 
       const packData = {
         id: clean,
-        name: clean === 'gemini' ? '墨璃' : (parsed.name || clean),
+        name: getPackDefaultName(clean, parsed.name),
         count: animations.length,
         animations,
         byId: Object.fromEntries(animations.map((a) => [a.id, a])),
@@ -364,12 +396,12 @@ class AgyDshPetServer {
           idle: defaultIdle,
           turn: byCat('转向'),
           drag: byCat('拖拽'),
-          clicks: byCat('点击回应'),
+          clicks: clicksPool,
           moves: movePool,
           whispers: byCat('碎碎念'),
-          impacts: [findLike('被吓一跳'), findLike('重力下蹲'), findLike('傲娇生气')].filter(Boolean),
-          casual: byCat('玩耍', '才艺表演', '吃喝', '小动作', '日常起居', '娱乐休闲', '时节', '手工节日', '模仿动物', '魔法特效', '礼仪致意'),
-          balance: orderedBalance.length > 0 ? orderedBalance : balancePool,
+          impacts: impactsPool,
+          casual: casualPool,
+          balance: mergedBalance,
           work: workMap,
           sleep: (sleepLoop || sleepStart)
             ? {
@@ -391,6 +423,129 @@ class AgyDshPetServer {
     } finally {
       this.inFlightPacks.delete(clean);
     }
+  }
+
+  resolvePackAsset(packRoot, rel) {
+    const segs = String(rel || '').split('/').filter(Boolean);
+    if (!segs.length || segs.length > 3 || segs.some((s) => s === '.' || s === '..' || s.includes('\\') || s.includes('\0'))) return null;
+    try { return { segs, fullPath: resolveSafeCachePath(packRoot, segs) }; } catch { return null; }
+  }
+
+  async getPackCacheStatus(packId) {
+    const clean = String(packId || '').trim();
+    if (!SAFE_ID_RE.test(clean)) throw new Error('Invalid pack id');
+    const pack = await this.getPackActions(clean);
+    const packRoot = resolveSafeCachePath(CACHE_DIR, ['pets', clean]);
+    const statSize = async (rel) => {
+      const target = this.resolvePackAsset(packRoot, rel);
+      if (!target) return 0;
+      try { const st = await fs.promises.stat(target.fullPath); return st.size > 0 ? st.size : 0; } catch { return 0; }
+    };
+    let cached = 0;
+    let totalBytes = 0;
+    for (const a of pack.animations) {
+      const wSize = await statSize(a.webp);
+      if (wSize > 0) { cached += 1; totalBytes += wSize; }
+      if (a.audio) totalBytes += await statSize(a.audio);
+    }
+    const job = this.packCacheJobs.get(clean);
+    return {
+      ok: true, packId: clean, total: pack.animations.length, cached,
+      totalMB: Number((totalBytes / (1024 * 1024)).toFixed(1)),
+      running: Boolean(job && job.running),
+      done: job && job.running ? job.done : cached,
+      failed: job ? job.failed : 0
+    };
+  }
+
+  getPackCacheGen(packId) { return this.packCacheGen.get(packId) || 0; }
+
+  async startPackPreCache(packId) {
+    const clean = String(packId || '').trim();
+    if (!SAFE_ID_RE.test(clean)) throw new Error('Invalid pack id');
+    if (this.packCacheJobs.get(clean)?.running) {
+      return { ...(await this.getPackCacheStatus(clean)), alreadyRunning: true };
+    }
+    const gen = this.getPackCacheGen(clean);
+    const job = { packId: clean, running: true, cancelled: false, total: 0, done: 0, failed: 0, gen, donePromise: null };
+    this.packCacheJobs.set(clean, job);
+    try {
+      const pack = await this.getPackActions(clean);
+      const packRoot = resolveSafeCachePath(CACHE_DIR, ['pets', clean]);
+      const missing = [];
+      for (const a of pack.animations) {
+        const target = this.resolvePackAsset(packRoot, a.webp);
+        let hit = false;
+        if (target) {
+          try { hit = (await fs.promises.stat(target.fullPath)).size > 0; } catch {}
+        }
+        if (!hit) missing.push(a);
+      }
+      if (job.cancelled || this.getPackCacheGen(clean) !== gen) {
+        job.running = false;
+        if (this.packCacheJobs.get(clean) === job) this.packCacheJobs.delete(clean);
+        return this.getPackCacheStatus(clean);
+      }
+      const initialCached = pack.animations.length - missing.length;
+      if (missing.length === 0) {
+        job.running = false;
+        if (this.packCacheJobs.get(clean) === job) this.packCacheJobs.delete(clean);
+        return this.getPackCacheStatus(clean);
+      }
+      job.total = pack.animations.length;
+      job.done = initialCached;
+      const shouldWrite = () => !job.cancelled && this.getPackCacheGen(clean) === gen;
+      const fetchOne = async (relStr) => {
+        const target = this.resolvePackAsset(packRoot, relStr);
+        if (!target) throw new Error('Invalid asset path');
+        const rel = `pets/${clean}/${target.segs.join('/')}`;
+        if (this.inFlightAssets.has(rel)) {
+          await this.inFlightAssets.get(rel);
+          if (!shouldWrite()) return;
+          try { if ((await fs.promises.stat(target.fullPath)).size > 0) return; } catch {}
+        }
+        const prom = fetchAboutmeAsset(rel, ['pets', clean, ...target.segs], 30 * 24 * 3600 * 1000, { awaitWrite: true, shouldWrite });
+        this.inFlightAssets.set(rel, prom);
+        try { return await prom; } finally { this.inFlightAssets.delete(rel); }
+      };
+      let cursor = 0;
+      const worker = async () => {
+        while (shouldWrite() && cursor < missing.length) {
+          const a = missing[cursor++];
+          try {
+            await fetchOne(a.webp);
+            if (shouldWrite()) {
+              job.done += 1;
+              if (a.audio) await fetchOne(a.audio).catch(() => {});
+            }
+          } catch {
+            if (shouldWrite()) job.failed += 1;
+          }
+        }
+      };
+      job.donePromise = Promise.all(Array.from({ length: Math.min(4, missing.length) }, () => worker()))
+        .finally(() => { job.running = false; })
+        .catch(() => {});
+      return { ok: true, packId: clean, total: job.total, cached: initialCached, running: true, done: job.done, failed: 0 };
+    } catch (err) {
+      job.running = false;
+      if (this.packCacheJobs.get(clean) === job) this.packCacheJobs.delete(clean);
+      throw err;
+    }
+  }
+
+  async clearPackCache(packId) {
+    const clean = String(packId || '').trim();
+    if (!SAFE_ID_RE.test(clean)) throw new Error('Invalid pack id');
+    this.packCacheGen.set(clean, this.getPackCacheGen(clean) + 1);
+    const job = this.packCacheJobs.get(clean);
+    if (job) {
+      job.cancelled = true; job.running = false; this.packCacheJobs.delete(clean);
+      if (job.donePromise) await Promise.race([job.donePromise.catch(() => {}), new Promise((r) => setTimeout(r, 800).unref?.())]);
+    }
+    await fs.promises.rm(resolveSafeCachePath(CACHE_DIR, ['pets', clean, 'spritesheet']), { recursive: true, force: true });
+    await fs.promises.rm(resolveSafeCachePath(CACHE_DIR, ['pets', clean, 'audio']), { recursive: true, force: true });
+    return this.getPackCacheStatus(clean);
   }
 
   enrichTokenSpeed(ts, conversationId) {
@@ -700,7 +855,7 @@ class AgyDshPetServer {
     return {
       ok: true,
       pluginId: PLUGIN_ID,
-      version: '1.3.1',
+      version: '1.3.2',
       port: this.port,
       desktop: {
         mode: 'embedded',
@@ -876,6 +1031,29 @@ class AgyDshPetServer {
       return this.replyJson(req, res, 200, { ok: true, pack: data });
     }
 
+    if (p === '/api/pack-cache' && method === 'GET') {
+      const packId = String(urlObj.searchParams.get('pack') || this.config.pets?.[0]?.pack || 'gemini').trim();
+      if (!SAFE_ID_RE.test(packId)) return this.replyJson(req, res, 400, { error: 'Invalid pack id' });
+      return this.replyJson(req, res, 200, await this.getPackCacheStatus(packId));
+    }
+
+    if (p.startsWith('/api/pack-cache/') && method === 'POST') {
+      const action = p.slice('/api/pack-cache/'.length);
+      if (action === 'start' || action === 'cancel' || action === 'clear') {
+        const body = await readRequestBody(req);
+        const packId = String(body.pack || this.config.pets?.[0]?.pack || 'gemini').trim();
+        if (!SAFE_ID_RE.test(packId)) return this.replyJson(req, res, 400, { error: 'Invalid pack id' });
+        if (action === 'start') return this.replyJson(req, res, 200, await this.startPackPreCache(packId));
+        if (action === 'clear') return this.replyJson(req, res, 200, await this.clearPackCache(packId));
+        const job = this.packCacheJobs.get(packId);
+        if (job) {
+          job.cancelled = true;
+          job.running = false;
+        }
+        return this.replyJson(req, res, 200, await this.getPackCacheStatus(packId));
+      }
+    }
+
     // Strict path-traversal-proof asset proxy: /assets/pet/<pack>/<subpath...>
     if (p.startsWith('/assets/pet/') && method === 'GET') {
       let decodedSegs;
@@ -909,7 +1087,10 @@ class AgyDshPetServer {
       if (this.inFlightAssets.has(inflightKey)) {
         buf = await this.inFlightAssets.get(inflightKey);
       } else {
-        const prom = fetchAboutmeAsset(rel, cacheSegments);
+        const assetGen = this.getPackCacheGen(packId);
+        const prom = fetchAboutmeAsset(rel, cacheSegments, 30 * 24 * 3600 * 1000, {
+          shouldWrite: () => this.getPackCacheGen(packId) === assetGen
+        });
         this.inFlightAssets.set(inflightKey, prom);
         try {
           buf = await prom;
@@ -963,7 +1144,7 @@ class AgyDshPetServer {
         return this.replyJson(req, res, 400, { error: '最多同时养 6 只桌宠' });
       }
       const hit = catalog.find((c) => c.id === pack);
-      const defaultName = pack === 'gemini' ? '墨璃' : (hit ? hit.name : pack);
+      const defaultName = getPackDefaultName(pack, hit ? hit.name : pack);
       const newPet = normalizePet({
         id: `pet-${randomSuffix()}`,
         name: body.name || defaultName,
@@ -1169,6 +1350,43 @@ class AgyDshPetServer {
       if (p === '/api/wake') action = 'wake';
       if (!action) return this.replyJson(req, res, 400, { error: 'Missing action' });
 
+      if (action === 'play') {
+        const animId = String(body.animId || '').trim();
+        if (!animId) return this.replyJson(req, res, 400, { ok: false, error: 'Missing animId' });
+        for (const c of this.sseClients) {
+          if (c.writableEnded || c.destroyed) this.sseClients.delete(c);
+        }
+        if (this.sseClients.size === 0) {
+          return this.replyJson(req, res, 503, { ok: false, error: '桌宠浮层未连接，请先启动或显示桌宠' });
+        }
+        const pets = Array.isArray(this.config?.pets) ? this.config.pets : [];
+        const petId = String(body.petId || '').trim();
+        if (petId) {
+          const pet = pets.find((x) => x.id === petId);
+          if (!pet) return this.replyJson(req, res, 404, { ok: false, error: 'Pet not found' });
+          const pack = await this.getPackActions(pet.pack);
+          if (!pack?.byId?.[animId]) {
+            return this.replyJson(req, res, 400, { ok: false, error: `当前角色「${pet.name}」不含动作「${animId}」，请刷新动作列表` });
+          }
+        } else {
+          const enabledPets = pets.filter((x) => x.enabled !== false);
+          const targets = enabledPets.length > 0 ? enabledPets : pets.slice(0, 1);
+          let matched = false;
+          for (const pet of targets) {
+            const pack = await this.getPackActions(pet.pack);
+            if (pack?.byId?.[animId]) {
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) {
+            return this.replyJson(req, res, 400, { ok: false, error: `当前桌宠不含动作「${animId}」` });
+          }
+        }
+        this.broadcast('command', { ...body, animId, action: 'play' });
+        return this.replyJson(req, res, 200, { ok: true, action: 'play', animId });
+      }
+
       if (action === 'check-balance') {
         const q = await this.pollQuota(true, { suppressHypeBroadcast: true });
         if (Array.isArray(this.lastRefilledPools) && this.lastRefilledPools.length > 0) {
@@ -1316,6 +1534,10 @@ class AgyDshPetServer {
     if (this.doneResetTimer) clearTimeout(this.doneResetTimer);
     if (this.tokenFlushTimer) clearTimeout(this.tokenFlushTimer);
     if (this.mountGuardTimer) clearInterval(this.mountGuardTimer);
+    for (const job of this.packCacheJobs.values()) {
+      job.cancelled = true;
+      job.running = false;
+    }
     await this.stopDesktop();
     for (const c of this.sseClients) {
       try { c.end(); } catch {}

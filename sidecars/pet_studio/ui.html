@@ -83,6 +83,13 @@
             <input type="text" id="action-search" placeholder="如：吃Token、宅舞、碎碎念、火锅…" />
           </div>
         </div>
+        <div class="row" id="pack-cache-bar" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:10px;background:rgba(127,127,127,.08);">
+          <span class="badge" id="pack-cache-status">📦 缓存状态检测中…</span>
+          <div class="pill-row">
+            <button type="button" class="btn primary sm" id="btn-pack-cache-start">📥 缓存当前角色</button>
+            <button type="button" class="btn sm" id="btn-pack-cache-clear">🗑️ 清缓存</button>
+          </div>
+        </div>
         <div id="actions-container" style="display:flex;flex-direction:column;gap:8px;max-height:56vh;overflow-y:auto;"></div>
       </div>
     </div>
@@ -316,6 +323,8 @@
               <span class="card-title">🐾 ${esc(pet.name)} <span style="font-weight:400;color:var(--muted);font-size:12px;">(${esc(pet.id)})</span></span>
               <div class="pill-row">
                 <button class="btn sm" data-pet-say="${esc(pet.id)}">戳一下说话</button>
+                <button class="btn sm" data-pet-rename="${esc(pet.id)}" data-pet-name="${esc(pet.name)}">✏️ 改名</button>
+                <button class="btn sm" data-pet-cache="${esc(pet.pack)}" data-pet-name="${esc(pet.name)}">📥 缓存动作</button>
                 ${pets.length > 1 ? `<button class="btn danger sm" data-pet-del="${esc(pet.id)}">移除</button>` : ''}
               </div>
             </div>
@@ -341,7 +350,7 @@
           const id = sel.dataset.petPack;
           const pack = sel.value;
           const hit = appState.catalog.find((c) => c.id === pack);
-          const nextName = pack === 'gemini' ? '墨璃' : (hit ? hit.name : pack);
+          const nextName = (hit && hit.petName) || (pack === 'gemini' ? '墨璃' : String((hit && hit.name) || pack).replace(/\s*[·・]?(?:新)?动作包\s*$/u, '').trim() || pack);
           sel.disabled = true;
           toast(`正在热切换为 ${nextName}…`);
           try {
@@ -391,6 +400,68 @@
           await api('/api/command', { method: 'POST', body: JSON.stringify({ petId: btn.dataset.petSay, action: 'whisper' }) });
         });
       });
+      list.querySelectorAll('[data-pet-rename]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.petRename;
+          const prev = btn.dataset.petName || '';
+          const card = btn.closest('.card');
+          if (!card) return;
+          const existing = card.querySelector('.pet-rename-row');
+          if (existing) { existing.remove(); return; }
+          const row = document.createElement('div');
+          row.className = 'row pet-rename-row';
+          row.style.marginTop = '2px';
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.maxLength = 32;
+          inp.value = prev;
+          inp.placeholder = '输入新昵称（最多 32 字）';
+          inp.style.flex = '1';
+          const okBtn = document.createElement('button');
+          okBtn.type = 'button';
+          okBtn.className = 'btn primary sm';
+          okBtn.textContent = '保存昵称';
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn sm';
+          cancelBtn.textContent = '取消';
+          const submit = async () => {
+            const next = inp.value.trim().slice(0, 32);
+            if (!next || next === prev) { row.remove(); return; }
+            okBtn.disabled = true;
+            const r = await api('/api/pets/update', { method: 'POST', body: JSON.stringify({ id, name: next }) });
+            if (!r || !r.ok) { okBtn.disabled = false; toast(`改名失败：${(r && r.error) || '未知错误'}`); return; }
+            toast(`已改名为「${next}」`);
+            await refreshAll();
+          };
+          okBtn.addEventListener('click', () => { void submit(); });
+          cancelBtn.addEventListener('click', () => row.remove());
+          inp.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') { ev.preventDefault(); void submit(); }
+            else if (ev.key === 'Escape') row.remove();
+          });
+          row.append(inp, okBtn, cancelBtn);
+          card.querySelector('.card-head')?.after(row);
+          inp.focus();
+          inp.select();
+        });
+      });
+      list.querySelectorAll('[data-pet-cache]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const pack = btn.dataset.petCache, name = btn.dataset.petName || pack;
+          const r = await api('/api/pack-cache/start', { method: 'POST', body: JSON.stringify({ pack }) });
+          if (!r || !r.ok) { toast(`缓存启动失败：${(r && r.error) || '未知错误'}`); return; }
+          cacheStatusByPack.set(pack, r);
+          if (getSelectedActionPack() === pack) renderPackCacheBar(r);
+          if (r.running) {
+            pollingPacks.add(pack);
+            scheduleCachePoll();
+            toast(`已开始后台缓存「${name}」（${r.done}/${r.total}），可继续正常使用`);
+          } else if (r.total > 0 && r.cached >= r.total) {
+            toast(`「${name}」全部 ${r.total} 个动作已缓存（${r.totalMB ?? 0} MB）`);
+          }
+        });
+      });
     }
 
     document.getElementById('btn-add-pet').addEventListener('click', async () => {
@@ -401,15 +472,119 @@
     });
 
     // Actions tab
+    let actionLoadSeq = 0;
+    let cachePollTimer = null;
+    let cacheStatusSeq = 0;
+    const cacheStatusByPack = new Map();
+    const pollingPacks = new Set();
+    function getSelectedActionPack() {
+      const pets = appState.data?.config?.pets || [];
+      return (pets.find((p) => p.id === appState.selectedActionPetId) || pets[0])?.pack || '';
+    }
+    function getPackDisplayName(pack) {
+      const c = (appState.catalog || []).find((x) => x.id === pack);
+      return c?.petName || c?.name || pack;
+    }
+    function stopCachePoll() {
+      if (cachePollTimer) { clearTimeout(cachePollTimer); cachePollTimer = null; }
+    }
+    function scheduleCachePoll() {
+      stopCachePoll();
+      if (pollingPacks.size > 0 && !document.hidden) {
+        cachePollTimer = setTimeout(() => {
+          cachePollTimer = null;
+          for (const p of [...pollingPacks]) void refreshPackCacheStatus(p);
+        }, 1500);
+      }
+    }
+    function renderPackCacheBar(st) {
+      const statusEl = document.getElementById('pack-cache-status');
+      const startBtn = document.getElementById('btn-pack-cache-start');
+      const clearBtn = document.getElementById('btn-pack-cache-clear');
+      if (!statusEl || !startBtn || !clearBtn) return;
+      if (!st) statusEl.textContent = '📦 缓存状态待加载';
+      else if (st.running) statusEl.textContent = `📥 正在缓存 ${st.done}/${st.total}${st.failed ? `（失败 ${st.failed}）` : ''}${st.totalMB !== undefined ? ` · ${st.totalMB} MB` : ''}`;
+      else if (st.total > 0 && st.cached >= st.total) statusEl.textContent = `✅ 已全部缓存 ${st.cached}/${st.total}（${st.totalMB ?? 0} MB）`;
+      else statusEl.textContent = `📦 已缓存 ${st.cached}/${st.total}（${st.totalMB ?? 0} MB）`;
+      if (st && st.running) { startBtn.textContent = '⏹ 取消缓存'; startBtn.className = 'btn danger sm'; startBtn.disabled = false; }
+      else if (st && st.total > 0 && st.cached >= st.total) { startBtn.textContent = '✅ 已全缓存'; startBtn.className = 'btn sm'; startBtn.disabled = true; }
+      else { startBtn.textContent = '📥 缓存当前角色'; startBtn.className = 'btn primary sm'; startBtn.disabled = !st; }
+      clearBtn.disabled = !st || st.running || !st.cached;
+    }
+    async function refreshPackCacheStatus(packOverride) {
+      const pack = packOverride || getSelectedActionPack();
+      if (!pack) { renderPackCacheBar(null); return; }
+      const seq = packOverride ? 0 : ++cacheStatusSeq;
+      const r = await api(`/api/pack-cache?pack=${encodeURIComponent(pack)}`);
+      if (!r || !r.ok) { pollingPacks.delete(pack); scheduleCachePoll(); return; }
+      const prev = cacheStatusByPack.get(pack);
+      cacheStatusByPack.set(pack, r);
+      if (prev && prev.running && !r.running) {
+        toast(`✅ 「${getPackDisplayName(pack)}」缓存完成（${r.cached}/${r.total}，${r.totalMB ?? 0} MB）`);
+      }
+      if (r.running) pollingPacks.add(pack);
+      else pollingPacks.delete(pack);
+      scheduleCachePoll();
+      if (getSelectedActionPack() === pack && (packOverride || seq === cacheStatusSeq)) renderPackCacheBar(r);
+    }
+    document.getElementById('btn-pack-cache-start')?.addEventListener('click', async () => {
+      const pack = getSelectedActionPack();
+      if (!pack) return;
+      const cur = cacheStatusByPack.get(pack);
+      if (cur && cur.running) {
+        const r = await api('/api/pack-cache/cancel', { method: 'POST', body: JSON.stringify({ pack }) });
+        if (r && r.ok) {
+          pollingPacks.delete(pack);
+          cacheStatusByPack.set(pack, r);
+          if (getSelectedActionPack() === pack) renderPackCacheBar(r);
+          scheduleCachePoll();
+          toast('已取消后台缓存');
+        } else toast(`取消失败：${(r && r.error) || '未知错误'}`);
+        return;
+      }
+      const r = await api('/api/pack-cache/start', { method: 'POST', body: JSON.stringify({ pack }) });
+      if (!r || !r.ok) { toast(`缓存启动失败：${(r && r.error) || '未知错误'}`); return; }
+      cacheStatusByPack.set(pack, r);
+      if (getSelectedActionPack() === pack) renderPackCacheBar(r);
+      if (r.running) {
+        pollingPacks.add(pack);
+        scheduleCachePoll();
+        toast(`已开始后台缓存（${r.done}/${r.total}），可继续正常使用`);
+      } else if (r.total > 0 && r.cached >= r.total) {
+        toast(`全部 ${r.total} 个动作已缓存（${r.totalMB ?? 0} MB）`);
+      }
+    });
+    document.getElementById('btn-pack-cache-clear')?.addEventListener('click', async () => {
+      const pack = getSelectedActionPack();
+      if (!pack || !confirm('确定清空当前角色的本地动作缓存？清空后下次播动作将按需重新下载。')) return;
+      const r = await api('/api/pack-cache/clear', { method: 'POST', body: JSON.stringify({ pack }) });
+      if (!r || !r.ok) { toast(`清空失败：${(r && r.error) || '未知错误'}`); return; }
+      pollingPacks.delete(pack);
+      cacheStatusByPack.set(pack, r);
+      if (getSelectedActionPack() === pack) renderPackCacheBar(r);
+      scheduleCachePoll();
+      toast('已清空当前角色缓存');
+    });
+
     async function loadSelectedPackActions() {
       const pets = appState.data?.config?.pets || [];
       const pet = pets.find((p) => p.id === appState.selectedActionPetId) || pets[0];
       if (!pet) return;
+      if (cacheStatusByPack.has(pet.pack)) renderPackCacheBar(cacheStatusByPack.get(pet.pack));
+      void refreshPackCacheStatus();
       const box = document.getElementById('actions-container');
       if (!appState.loadedPack || appState.loadedPack.id !== pet.pack) {
+        const seq = ++actionLoadSeq;
         box.innerHTML = '<div style="color:var(--muted);padding:12px;">正在从 aboutme-pets 拉取角色动作清单…</div>';
         const r = await api(`/api/pack/${encodeURIComponent(pet.pack)}`);
-        if (r && r.ok) appState.loadedPack = r.pack;
+        if (seq !== actionLoadSeq) return;
+        if (r && r.ok && r.pack) {
+          appState.loadedPack = r.pack;
+        } else {
+          appState.loadedPack = null;
+          box.innerHTML = `<div style="color:var(--danger);padding:12px;">拉取角色动作清单失败：${esc((r && r.error) || '未知错误')}</div>`;
+          return;
+        }
       }
       renderActionGroups();
     }
@@ -435,11 +610,19 @@
       box.querySelectorAll('[data-play-anim]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const animId = btn.dataset.playAnim;
-          await api('/api/play', {
+          const r = await api('/api/play', {
             method: 'POST',
             body: JSON.stringify({ petId: appState.selectedActionPetId, animId })
           });
-          toast(`🎬 正在表演：${animId}`);
+          if (r && r.ok) {
+            toast(`🎬 正在表演：${animId}`);
+          } else {
+            toast(`点播失败：${(r && r.error) || '未知错误'}`);
+            if (r && r.status === 400) {
+              appState.loadedPack = null;
+              void loadSelectedPackActions();
+            }
+          }
         });
       });
     }
@@ -551,6 +734,17 @@
       await refreshAll();
     });
 
+    function syncActionsPackIfNeeded() {
+      const pets = appState.data?.config?.pets || [];
+      const pet = pets.find((p) => p.id === appState.selectedActionPetId) || pets[0];
+      if (appState.loadedPack && (!pet || appState.loadedPack.id !== pet.pack)) {
+        appState.loadedPack = null;
+      }
+      if (document.getElementById('panel-actions')?.classList.contains('active') && pet && (!appState.loadedPack || appState.loadedPack.id !== pet.pack)) {
+        void loadSelectedPackActions();
+      }
+    }
+
     async function refreshAll() {
       const [st, cat] = await Promise.all([
         api('/api/state'),
@@ -561,6 +755,7 @@
       if (cat && Array.isArray(cat.items)) appState.catalog = cat.items;
       renderHeader();
       renderPets();
+      syncActionsPackIfNeeded();
       if (!settingsDirty) renderSettings();
     }
 
@@ -581,8 +776,10 @@
           : (JSON.stringify(st.config) !== prevCfg);
         if (cfgChanged) {
           const activeEl = document.activeElement;
-          const editingPetControl = activeEl && document.getElementById('pets-list')?.contains(activeEl);
+          const petsList = document.getElementById('pets-list');
+          const editingPetControl = Boolean((activeEl && petsList?.contains(activeEl)) || petsList?.querySelector('.pet-rename-row'));
           if (!editingPetControl) renderPets();
+          syncActionsPackIfNeeded();
           const editingSettings = activeEl && document.getElementById('panel-settings')?.contains(activeEl);
           if (!editingSettings && !settingsDirty) renderSettings();
         }
@@ -593,9 +790,13 @@
     }
     const pollTimer = setInterval(() => { void pollState(); }, 2500);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) void pollState();
+      if (!document.hidden) {
+        void pollState();
+        for (const p of [...pollingPacks]) void refreshPackCacheStatus(p);
+        if (document.getElementById('panel-actions')?.classList.contains('active')) void refreshPackCacheStatus();
+      }
     });
-    window.addEventListener('pagehide', () => clearInterval(pollTimer));
+    window.addEventListener('pagehide', () => { clearInterval(pollTimer); stopCachePoll(); });
 
     // ---- Sidecar Connection Doctor (on-demand only) ----
     let docBusy = false;

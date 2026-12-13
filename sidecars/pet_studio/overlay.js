@@ -17,7 +17,83 @@
   const BUILD_ID = String(boot.buildId || '1');
   if (!SERVER_URL || !document.body) return;
 
-  const MAX_SHEET_CACHE = 8;
+  const MAX_SHEET_CACHE = 14;
+  const MAX_SHEET_CONCURRENCY = 3;
+  const CLEAN_KEY_PACKS = new Set(['dsh', 'dsh1']);
+  function despillCanvasFrame(ctx, w, h) {
+    if (!ctx || w <= 0 || h <= 0) return;
+    let imgData;
+    try { imgData = ctx.getImageData(0, 0, w, h); } catch { return; }
+    const d = imgData.data;
+    const rowStride = w * 4;
+    let dirty = false;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a === 0) continue;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const maxRb = r > b ? r : b;
+      const spill = g - maxRb;
+      if (a >= 225) {
+        if (spill <= 12) continue;
+        // Only despill literal 1px outer silhouette border touching transparent background (protects interior green props)
+        const touchesBg =
+          (i >= 4 && d[i - 1] < 80) ||
+          (i + 7 < d.length && d[i + 7] < 80) ||
+          (i >= rowStride && d[i - rowStride + 3] < 80) ||
+          (i + rowStride + 3 < d.length && d[i + rowStride + 3] < 80);
+        if (touchesBg) {
+          d[i + 1] = maxRb;
+          dirty = true;
+        }
+        continue;
+      }
+      const spillAvg = g - (r + b) * 0.5;
+      if (a < 55 && (spill > 5 || (b >= r && spillAvg > 5))) {
+        d[i + 3] = 0;
+        dirty = true;
+        continue;
+      }
+      if (spill <= 11 && spillAvg <= 4) continue;
+      let rNew = r;
+      let gNew = g;
+      let bNew = b;
+      let aNew = a;
+      let changed = false;
+      if (a < 115 && (spill > 15 || (g >= 145 && b >= r && spillAvg > 8))) {
+        const w1 = a <= 80 ? 1 : (115 - a) / 35;
+        const eff = spill > spillAvg * 0.9 ? spill : spillAvg * 0.9;
+        gNew = g - (spill > 0 ? spill : spillAvg) * w1;
+        aNew = a - (eff - 11) * 4.2 * w1;
+        changed = true;
+      } else if (a >= 115 && g >= 148 && r >= 110 && b >= r + 6 && spillAvg > 4) {
+        const w2 = a <= 170 ? 1 : (225 - a) / 55;
+        gNew = g - spillAvg * w2;
+        aNew = a * (1 - 0.88 * w2);
+        rNew = r + 65 * w2;
+        gNew = gNew + 55 * w2;
+        bNew = b + 65 * w2;
+        changed = true;
+      } else if (a >= 115 && g >= 140 && spill > 11) {
+        const w3 = a <= 170 ? 1 : (225 - a) / 55;
+        gNew = g - spill * w3;
+        changed = true;
+      }
+      if (aNew < 34 && (spill > 6 || (b >= r && spillAvg > 5))) {
+        aNew = 0;
+        changed = true;
+      }
+      if (changed) {
+        d[i] = rNew < 0 ? 0 : (rNew > 255 ? 255 : (rNew + 0.5) | 0);
+        d[i + 1] = gNew < 0 ? 0 : (gNew > 255 ? 255 : (gNew + 0.5) | 0);
+        d[i + 2] = bNew < 0 ? 0 : (bNew > 255 ? 255 : (bNew + 0.5) | 0);
+        d[i + 3] = aNew < 0 ? 0 : (aNew > 255 ? 255 : (aNew + 0.5) | 0);
+        dirty = true;
+      }
+    }
+    if (dirty) ctx.putImageData(imgData, 0, 0);
+  }
   const petMods = window.__AGY_PET_MODS__ || {};
   const {
     WHISPER_LINES,
@@ -39,6 +115,8 @@
     REWARD_SPIN_LINES,
     REWARD_PROUD_LINES
   } = petMods.LINES || {};
+  const formatPersonaLine = typeof petMods.formatPersonaLine === 'function' ? petMods.formatPersonaLine : (t) => t;
+  const getOnlineLine = typeof petMods.getOnlineLine === 'function' ? petMods.getOnlineLine : (_p, n) => `${n || '桌宠'} 上线啦！`;
 
   // ---- Inject isolated styles ----
   const styleEl = document.createElement('style');
@@ -173,7 +251,32 @@
     return p;
   }
 
-  function loadSheet(packId, webpRel) {
+  let sheetActiveLoads = 0;
+  const sheetLoadQueue = [];
+
+  function drainSheetQueue() {
+    while (sheetActiveLoads < MAX_SHEET_CONCURRENCY && sheetLoadQueue.length > 0) {
+      const item = sheetLoadQueue.shift();
+      if (typeof item.isStale === 'function' && item.isStale()) {
+        item.reject(new Error('Stale sheet load'));
+        continue;
+      }
+      sheetActiveLoads += 1;
+      Promise.resolve().then(item.task).then(item.resolve, item.reject).finally(() => {
+        sheetActiveLoads -= 1;
+        drainSheetQueue();
+      });
+    }
+  }
+
+  function runSheetTask(task, isStale) {
+    return new Promise((resolve, reject) => {
+      sheetLoadQueue.push({ task, isStale, resolve, reject });
+      drainSheetQueue();
+    });
+  }
+
+  function loadSheet(packId, webpRel, isStale) {
     const url = `${SERVER_URL}/assets/pet/${encodeURIComponent(packId)}/${webpRel.split('/').map(encodeURIComponent).join('/')}`;
     if (sheetCache.has(url)) {
       const img = sheetCache.get(url);
@@ -181,49 +284,49 @@
       sheetCache.set(url, img);
       return Promise.resolve(img);
     }
-    if (sheetInFlight.has(url)) return sheetInFlight.get(url);
-    const prom = new Promise((resolve, reject) => {
-      const finishImg = (img) => {
+    const staleFn = typeof isStale === 'function' ? isStale : () => false;
+    if (sheetInFlight.has(url)) {
+      const entry = sheetInFlight.get(url);
+      entry.staleChecks.push(staleFn);
+      return entry.prom;
+    }
+    const staleChecks = [staleFn];
+    const prom = runSheetTask(() =>
+      fetch(url)
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.blob();
+        })
+        .then((blob) => new Promise((resolve, reject) => {
+          const blobUrl = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => {
+            URL.revokeObjectURL(blobUrl);
+            resolve(img);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(blobUrl);
+            reject(new Error('Blob image decode failed'));
+          };
+          img.src = blobUrl;
+        })),
+      () => staleChecks.every((fn) => fn())
+    ).then(
+      (img) => {
         sheetInFlight.delete(url);
         sheetCache.set(url, img);
         while (sheetCache.size > MAX_SHEET_CACHE) {
           const oldest = sheetCache.keys().next().value;
           sheetCache.delete(oldest);
         }
-        resolve(img);
-      };
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => finishImg(img);
-      img.onerror = () => {
-        // Fallback via fetch -> blob URL if host CSP blocks direct img-src http://127.0.0.1
-        fetch(url)
-          .then((r) => {
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return r.blob();
-          })
-          .then((blob) => {
-            const blobUrl = URL.createObjectURL(blob);
-            const img2 = new Image();
-            img2.onload = () => {
-              URL.revokeObjectURL(blobUrl);
-              finishImg(img2);
-            };
-            img2.onerror = () => {
-              URL.revokeObjectURL(blobUrl);
-              sheetInFlight.delete(url);
-              reject(new Error('Blob image decode failed'));
-            };
-            img2.src = blobUrl;
-          })
-          .catch((e) => {
-            sheetInFlight.delete(url);
-            reject(e);
-          });
-      };
-      img.src = url;
-    });
-    sheetInFlight.set(url, prom);
+        return img;
+      },
+      (err) => {
+        sheetInFlight.delete(url);
+        throw err;
+      }
+    );
+    sheetInFlight.set(url, { prom, staleChecks });
     return prom;
   }
 
@@ -416,7 +519,7 @@
             addItem(listEl, `${isCur ? '✓ ' : ''}${it.name}`, () => {
               closeContextMenu();
               if (isCur) return;
-              const nextName = it.id === 'gemini' ? '墨璃' : it.name;
+              const nextName = it.petName || (it.id === 'gemini' ? '墨璃' : String(it.name || it.id).replace(/\s*[·・]?(?:新)?动作包\s*$/u, '').trim() || it.id);
               void apiPost('/api/pets/update', { id: actor.id, pack: it.id, name: nextName });
             }, it.count ? `${it.count}` : '');
           }
@@ -547,6 +650,8 @@
       this.playSeq = 0;
       this.packLoadSeq = 0;
       this.loadingAnim = false;
+      this.loadingMode = '';
+      this.userActionSeq = 0;
       this.mode = 'idle';
       this.sleeping = false;
       this.audioEl = null;
@@ -605,7 +710,7 @@
       this.wrapEl.className = 'agypet-sprite-wrap';
       this.canvas = document.createElement('canvas');
       this.canvas.className = 'agypet-canvas';
-      this.ctx = this.canvas.getContext('2d');
+      this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
       this.wrapEl.appendChild(this.canvas);
 
       this.el.appendChild(this.bubbleEl);
@@ -896,11 +1001,12 @@
       const shortErr = String(errorText || '').trim().slice(0, 72);
       const toolTag = toolName ? `【${toolName}】` : '';
       const line = `${toolTag}${pickQuote('error', HOOK_ERROR_LINES)}${shortErr ? `\n${shortErr}` : ''}`;
-      this.showBubble(line, { title: '⚡ 报错炸毛', kind: 'error', durationMs: 7500 });
+      this.showBubble(line, { title: '⚡ 报错提醒', kind: 'error', durationMs: 7500 });
     }
 
     triggerPout() {
       if (this.sleeping || this.dragging || this.destroyed) return;
+      this.userActionSeq += 1;
       this.cancelRoam(false);
       this.poseScheduler?.shouldSwitch('pout', Date.now(), { immediate: true });
       this.squish(220);
@@ -911,8 +1017,9 @@
       const poutAnim =
         this.pack?.byId?.['傲娇生气']?.id ||
         this.pack?.byId?.['生气']?.id ||
-        pick(this.pack?.pools?.turn) ||
-        pick(this.pack?.pools?.clicks);
+        pick(this.pack?.pools?.clicks) ||
+        pick(this.pack?.pools?.impacts) ||
+        pick(this.pack?.pools?.turn);
       if (poutAnim) {
         void this.playAnim(poutAnim, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
       }
@@ -952,7 +1059,7 @@
       if (!this.animLoop) {
         if (fc < 8) return false;
         const stopF = this.animEndFrame >= 0 ? Math.min(fc - 1, this.animEndFrame) : fc - 1;
-        return this.frameIndex > 0 && this.frameIndex < Math.max(1, stopF - 1);
+        return this.frameIndex >= 0 && this.frameIndex < Math.max(1, stopF - 1);
       }
       if (this.animLoopRange && Array.isArray(this.animLoopRange)) {
         const [rs, re] = this.animLoopRange;
@@ -961,6 +1068,12 @@
       }
       if (fc < 24) return false;
       return this.frameIndex > 2 && this.frameIndex < fc - 3;
+    }
+
+    isProtectedPlayback(modes = ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance']) {
+      if (this.loadingAnim && this.loadingMode === 'pack-switch') return true;
+      if (this.loadingAnim && this.loadingMode && modes.includes(this.loadingMode)) return true;
+      return !this.animLoop && modes.includes(this.mode) && this.isMidAnimation();
     }
 
     playHookWorkAnim(phase, now = Date.now()) {
@@ -1012,8 +1125,7 @@
       if (this.mode === 'error' && now < this.errorHoldUntil) return;
       if (this.lastWorkStatus === 'waiting') return;
       const targetPhase = hadError ? 'sweat' : (phase || 'thinking');
-      const isProtectedOneShot = !this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode);
-      if (isProtectedOneShot && this.isMidAnimation()) {
+      if (this.isProtectedPlayback()) {
         this.pendingHookPhase = targetPhase;
         this.lastHookPhaseAt = now;
         return;
@@ -1032,7 +1144,7 @@
     triggerTurnReward(reward, toolCount, durationMs, tokenDelta, fromPending = false) {
       if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging || this.destroyed) return;
       const now = Date.now();
-      if (!fromPending && !this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode) && this.isMidAnimation()) {
+      if (!fromPending && this.isProtectedPlayback()) {
         this.pendingReward = { reward, toolCount, durationMs, tokenDelta };
         this.lastWorkStatus = 'done';
         this.turnRewardUntil = now + 11000;
@@ -1082,7 +1194,7 @@
       const cx = this.x + this.spriteW / 2;
       const cy = this.y + this.spriteH * 0.25;
       spawnParticles(cx, cy, 8, ['🎉', '✨', '⚡', '♥'], ['#fbbf24', '#34d399', '#60a5fa', '#f472b6']);
-      if (!(!this.animLoop && this.isMidAnimation())) {
+      if (!this.isProtectedPlayback()) {
         this.cancelRoam(false);
         const aid = this.pack?.byId?.['开心跃动']?.id || this.pack?.pools?.work?.done || pick(this.pack?.pools?.clicks);
         if (aid) void this.playAnim(aid, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
@@ -1105,6 +1217,9 @@
         this.ctx.restore();
       } else {
         this.ctx.drawImage(img, sx, sy, anim.frameWidth, anim.frameHeight, 0, 0, this.canvas.width, this.canvas.height);
+      }
+      if (!CLEAN_KEY_PACKS.has(this.pack?.id)) {
+        despillCanvasFrame(this.ctx, this.canvas.width, this.canvas.height);
       }
       this.lastDrawPackId = this.pack?.id || '';
       this.lastDrawAnimId = anim.id;
@@ -1153,7 +1268,8 @@
       if (!text) return;
       this.bubbleTitleEl.textContent = title;
       this.bubbleTitleEl.style.display = title ? 'block' : 'none';
-      this.bubbleTextEl.textContent = text;
+      const finalText = formatPersonaLine(text, this.pet?.pack);
+      this.bubbleTextEl.textContent = finalText;
       this.bubbleEl.setAttribute('data-kind', kind);
       this.bubbleEl.classList.add('is-open');
       if (this.bubbleTimer) {
@@ -1199,10 +1315,12 @@
       const seq = ++this.playSeq;
       this.onAnimComplete = null;
       this.loadingAnim = true;
+      this.loadingMode = opts.mode || 'casual';
       try {
-        const img = await loadSheet(this.pack.id, anim.webp);
+        const img = await loadSheet(this.pack.id, anim.webp, () => !alive || this.destroyed || seq !== this.playSeq);
         if (!alive || this.destroyed || seq !== this.playSeq) return false;
         this.loadingAnim = false;
+        this.loadingMode = '';
         this.stopAudio();
         if (opts.facing) this.facing = opts.facing;
         this.currentAnim = anim;
@@ -1249,6 +1367,10 @@
       } catch {
         if (seq === this.playSeq && !this.destroyed) {
           this.loadingAnim = false;
+          this.loadingMode = '';
+          if (opts.mode === 'manual') {
+            this.showBubble(`动作「${animId}」加载失败，请重试~`, { title: '⚠️ 加载失败', kind: 'waiting', durationMs: 3600 });
+          }
           if (typeof opts.onComplete === 'function') {
             setTimeout(() => { if (alive && !this.destroyed && seq === this.playSeq) opts.onComplete(); }, 300);
           } else if (opts.mode !== 'idle' && opts.mode !== 'sleep-loop') {
@@ -1423,6 +1545,7 @@
       }
 
       if (manual) {
+        this.userActionSeq += 1;
         if (this.peeking) this.exitPeek(false);
         if (this.sleeping) this.sleeping = false;
       }
@@ -1481,6 +1604,7 @@
 
     triggerWhisper(customText) {
       if (this.sleeping || this.dragging || this.destroyed) return;
+      this.userActionSeq += 1;
       this.cancelRoam(false);
       const aid = pickTimed(this.pack?.pools?.whispers) || pickTimed(this.pack?.pools?.casual);
       if (aid) void this.playAnim(aid, { loop: false, mode: 'whisper', onComplete: () => this.returnToIdle() });
@@ -1488,6 +1612,7 @@
     }
 
     playManual(animId, text) {
+      this.userActionSeq += 1;
       if (this.sleeping) this.sleeping = false;
       this.cancelRoam(false);
       void this.playAnim(animId, { loop: false, mode: 'manual', onComplete: () => this.returnToIdle() });
@@ -1501,6 +1626,7 @@
         this.showBubble('这个角色还没有睡觉动作呢~', { kind: 'normal', durationMs: 4000 });
         return;
       }
+      this.userActionSeq += 1;
       this.cancelRoam(false);
       if (this.peeking) this.exitPeek(false);
       this.resetPetRub();
@@ -1525,6 +1651,7 @@
 
     wakeUp() {
       if (!this.sleeping) return;
+      this.userActionSeq += 1;
       this.sleeping = false;
       this.lastSleepTapAt = 0;
       const sl = this.pack?.pools?.sleep;
@@ -1538,6 +1665,7 @@
 
     showBalanceFeedback(quota) {
       if (this.sleeping || !this.pet.balanceEnabled) return;
+      this.userActionSeq += 1;
       const q = quota || telemetry?.quota;
       if (!q || !Array.isArray(q.groups) || q.groups.length === 0) {
         this.showBubble('暂未同步到 Antigravity 模型额度~', { title: '💰 模型额度', kind: 'normal', durationMs: 6000 });
@@ -1606,7 +1734,7 @@
         }
         return ok;
       } else if (st === 'done') {
-        if (!this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode) && this.isMidAnimation()) {
+        if (this.isProtectedPlayback()) {
           if (!this.pendingReward) {
             this.pendingReward = { reward: 'done', toolCount: 0, durationMs: 0, tokenDelta: 0 };
           }
@@ -1623,7 +1751,8 @@
         }
         return ok;
       } else if (st === 'idle' && this.mode === 'work') {
-        if (!this.loadingAnim && !this.animLoop && this.isMidAnimation()) {
+        const loadingNonWork = this.loadingAnim && this.loadingMode && this.loadingMode !== 'work';
+        if (loadingNonWork || (!this.loadingAnim && !this.animLoop && this.isMidAnimation())) {
           this.pendingHookPhase = null;
           this.lastHookPhaseAt = 0;
           return false;
@@ -1642,7 +1771,7 @@
         this.lastWorkStatus = 'done';
         return Promise.resolve(false);
       }
-      if (!force && (st === 'thinking' || st === 'working') && !this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode) && this.isMidAnimation()) {
+      if (!force && (st === 'thinking' || st === 'working') && this.isProtectedPlayback()) {
         this.lastWorkStatus = st;
         return Promise.resolve(false);
       }
@@ -1662,6 +1791,7 @@
       this.playSeq += 1;
       this.onAnimComplete = null;
       this.loadingAnim = true;
+      this.loadingMode = 'pack-switch';
       this.cancelRoam(false);
       this.stopAudio();
       if (isSwitch) {
@@ -1673,27 +1803,52 @@
         this.pack = p;
         this.lastDrawFrame = -1;
         this.lastWorkStatus = 'idle';
+        this.pendingHookPhase = null;
+        this.pendingReward = null;
+        this.lastHookPhase = '';
+        this.lastHookPhaseAt = 0;
+        this.errorHoldUntil = 0;
+        this.turnRewardUntil = 0;
+        this.mode = 'idle';
+        this.loadingMode = '';
+        this.poseScheduler?.reset();
 
         // If pet was sleeping but the new pack lacks a sleep loop, wake cleanly so loadingAnim never deadlocks
         if (this.sleeping && !p.pools?.sleep?.loop) {
           this.sleeping = false;
         }
 
+        const userSeq0 = this.userActionSeq;
+        const initPlaySeq = this.playSeq;
+        const shouldAbortInit = () => {
+          if (!alive || this.destroyed || switchSeq !== this.packLoadSeq) return true;
+          if (this.userActionSeq !== userSeq0) {
+            if (this.playSeq === initPlaySeq) {
+              this.loadingAnim = false;
+              this.loadingMode = '';
+            }
+            return true;
+          }
+          return false;
+        };
         const curWork = telemetry && telemetry.workStatus;
         let rendered = false;
         if (!this.sleeping && !this.dragging && this.pet.workStatusEnabled && curWork && curWork !== 'idle') {
           rendered = await this.handleWorkStatus(telemetry, true);
         }
-        if (!rendered && alive && !this.destroyed && switchSeq === this.packLoadSeq) {
+        if (shouldAbortInit()) return;
+        if (!rendered) {
           rendered = await this.returnToIdle();
         }
-        if (!rendered && alive && !this.destroyed && switchSeq === this.packLoadSeq) {
+        if (shouldAbortInit()) return;
+        if (!rendered) {
           const fallbackIdle = pick(p.pools?.idle) || p.animations?.[0]?.id;
           if (fallbackIdle) rendered = await this.playAnim(fallbackIdle, { loop: true, mode: 'idle' });
         }
-        if (!alive || this.destroyed || switchSeq !== this.packLoadSeq) return;
+        if (shouldAbortInit()) return;
         if (!rendered) {
           this.loadingAnim = false;
+          this.loadingMode = '';
           return;
         }
 
@@ -1702,11 +1857,12 @@
           spawnParticles(this.x + this.spriteW / 2, this.y + this.spriteH * 0.35, 5);
           this.showBubble(`换装完成！现在是 ${this.pet.name} 啦~`, { title: '✨ 切换成功', kind: 'normal', durationMs: 4500 });
         } else if (!this.pet.workStatusEnabled || !curWork || curWork === 'idle') {
-          this.showBubble(`哼，本猫 ${this.pet.name} 上线监督啦！`, { title: '🐾 上线啦', kind: 'normal', durationMs: 5000 });
+          this.showBubble(getOnlineLine(this.pet.pack, this.pet.name), { title: '🐾 上线啦', kind: 'normal', durationMs: 5000 });
         }
       } catch {
         if (!this.destroyed && switchSeq === this.packLoadSeq) {
           this.loadingAnim = false;
+          this.loadingMode = '';
           this.showBubble('切换角色包失败，请检查网络后重试~', { title: '⚠️ 切换失败', kind: 'waiting', durationMs: 5000 });
         }
       }
@@ -1848,7 +2004,12 @@
               const r = Math.random();
               if (r < 0.72) this.triggerRandomCasual();
               else {
-                const turnId = pick(this.pack?.pools?.turn);
+                const rawTurns = Array.isArray(this.pack?.pools?.turn) ? this.pack.pools.turn : [];
+                const movesSet = !this.pet.roamEnabled && Array.isArray(this.pack?.pools?.moves)
+                  ? new Set(this.pack.pools.moves)
+                  : null;
+                const turnPool = movesSet ? rawTurns.filter((id) => !movesSet.has(id)) : rawTurns;
+                const turnId = pick(turnPool);
                 if (turnId) void this.playAnim(turnId, { loop: false, mode: 'casual', onComplete: () => this.returnToIdle() });
                 else this.triggerRandomCasual();
               }
@@ -2066,6 +2227,7 @@
         a.dragStartY = e.clientY;
       }
       if (!a.sleeping) {
+        a.userActionSeq += 1;
         const dragId = pick(a.pack?.pools?.drag);
         if (dragId) void a.playAnim(dragId, { loop: true, mode: 'drag' });
       }
@@ -2124,6 +2286,7 @@
             void a.returnToIdle();
           }
         } else {
+          a.userActionSeq += 1;
           const clickId = pick(a.pack?.pools?.clicks);
           if (clickId) void a.playAnim(clickId, { loop: false, mode: 'click', onComplete: () => a.returnToIdle() });
           a.showBubble(pickQuote('click', CLICK_LINES), { title: `🐾 ${a.pet.name}`, kind: 'normal', durationMs: 4500 });
@@ -2250,7 +2413,7 @@
     if (cmd.action === 'notify') {
       try {
         if (typeof Notification === 'function' && Notification.permission === 'granted') {
-          new Notification(cmd.title || '墨璃提醒', { body: cmd.body || '' });
+          new Notification(cmd.title || '桌宠提醒', { body: cmd.body || '' });
         }
       } catch {}
       return;
