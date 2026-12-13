@@ -1,4 +1,4 @@
-# AGY 灵动桌宠 (`agy-dsh-pet`) v1.3.0
+# AGY 灵动桌宠 (`agy-dsh-pet`) v1.3.1
 
 面向 Google Antigravity 的**零侵入内置桌面宠物插件**（致敬 [`PC2005-cloud/dsh-pet`](https://github.com/PC2005-cloud/dsh-pet)，原生直连 [`hunmer/aboutme-pets`](https://github.com/hunmer/aboutme-pets) 9 位 Q 版模型娘 1040 个动画）。零第三方 npm 依赖，全包仅 ~380 KB。
 
@@ -38,7 +38,7 @@
 
 ```text
 agy-dsh-pet/
-├── plugin.json                       # 插件清单与元信息 (v1.3.0)
+├── plugin.json                       # 插件清单与元信息 (v1.3.1)
 ├── hooks.json                        # 跨平台便携 Hooks 配置
 ├── scripts/
 │   └── hook-bridge.cjs               # Hooks 事件桥接脚本
