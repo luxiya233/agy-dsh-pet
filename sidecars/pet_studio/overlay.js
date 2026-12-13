@@ -564,6 +564,9 @@
       this.lastSleepTapAt = 0;
       this.lastHookPhase = '';
       this.lastHookPhaseAt = 0;
+      this.pendingHookPhase = null;
+      this.pendingReward = null;
+      this.idleLoopJustWrapped = false;
       this.turnRewardUntil = 0;
 
       // Build DOM
@@ -942,30 +945,102 @@
       return pick(filtered.length ? filtered : clean);
     }
 
+    isMidAnimation() {
+      const anim = this.currentAnim;
+      if (!anim) return false;
+      const fc = Math.max(0, Number(anim.frameCount) || 0);
+      if (!this.animLoop) {
+        if (fc < 8) return false;
+        const stopF = this.animEndFrame >= 0 ? Math.min(fc - 1, this.animEndFrame) : fc - 1;
+        return this.frameIndex > 0 && this.frameIndex < Math.max(1, stopF - 1);
+      }
+      if (this.animLoopRange && Array.isArray(this.animLoopRange)) {
+        const [rs, re] = this.animLoopRange;
+        if (re - rs < 16) return false;
+        return this.frameIndex > rs + 2 && this.frameIndex < re - 2;
+      }
+      if (fc < 24) return false;
+      return this.frameIndex > 2 && this.frameIndex < fc - 3;
+    }
+
+    playHookWorkAnim(phase, now = Date.now()) {
+      const aid = this.pickPhaseAnim(phase);
+      if (!aid) return;
+      this.lastHookPhase = phase;
+      this.lastHookPhaseAt = now;
+      this.lastWorkStatus = 'working';
+      this.pendingHookPhase = null;
+      this.poseScheduler?.commitPhase(phase, aid, now);
+      void this.playAnim(aid, {
+        loop: false,
+        mode: 'work',
+        onComplete: () => {
+          if (this.destroyed || this.sleeping || this.dragging) return;
+          if (!this.pet.workStatusEnabled) {
+            void this.returnToIdle();
+            return;
+          }
+          const nowDone = Date.now();
+          if (this.lastWorkStatus === 'waiting') return;
+          if (this.pendingReward) {
+            const pr = this.pendingReward;
+            this.pendingReward = null;
+            this.triggerTurnReward(pr.reward, pr.toolCount, pr.durationMs, pr.tokenDelta, true);
+            return;
+          }
+          if (nowDone < this.turnRewardUntil) {
+            void this.returnToIdle();
+            return;
+          }
+          const nextPhase = this.pendingHookPhase;
+          this.pendingHookPhase = null;
+          const liveWork = telemetry?.workStatus;
+          if (nextPhase) {
+            this.playHookWorkAnim(nextPhase, nowDone);
+          } else if (liveWork === 'thinking' || liveWork === 'working' || nowDone - this.lastHookPhaseAt < 12000) {
+            this.playHookWorkAnim(this.lastHookPhase || 'thinking', nowDone);
+          } else {
+            void this.returnToIdle();
+          }
+        }
+      });
+    }
+
     triggerHookPhase(phase, toolName, hadError) {
       if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging || this.destroyed) return;
       const now = Date.now();
       if (this.mode === 'error' && now < this.errorHoldUntil) return;
       if (this.lastWorkStatus === 'waiting') return;
       const targetPhase = hadError ? 'sweat' : (phase || 'thinking');
+      const isProtectedOneShot = !this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode);
+      if (isProtectedOneShot && this.isMidAnimation()) {
+        this.pendingHookPhase = targetPhase;
+        this.lastHookPhaseAt = now;
+        return;
+      }
       if (this.poseScheduler) {
         const dec = this.poseScheduler.shouldSwitch(targetPhase, now);
-        if (!dec.allow) return;
+        if (!dec.allow) {
+          this.pendingHookPhase = targetPhase;
+          return;
+        }
       }
-      this.lastHookPhase = targetPhase;
-      this.lastHookPhaseAt = now;
-      this.lastWorkStatus = 'working';
       this.cancelRoam(false);
-      const aid = this.pickPhaseAnim(targetPhase);
-      if (aid) {
-        this.poseScheduler?.markPlayed(aid, now);
-        void this.playAnim(aid, { loop: true, mode: 'work' });
-      }
+      this.playHookWorkAnim(targetPhase, now);
     }
 
-    triggerTurnReward(reward, toolCount, durationMs, tokenDelta) {
+    triggerTurnReward(reward, toolCount, durationMs, tokenDelta, fromPending = false) {
       if (!this.pack || !this.pet.workStatusEnabled || this.sleeping || this.dragging || this.destroyed) return;
       const now = Date.now();
+      if (!fromPending && !this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode) && this.isMidAnimation()) {
+        this.pendingReward = { reward, toolCount, durationMs, tokenDelta };
+        this.lastWorkStatus = 'done';
+        this.turnRewardUntil = now + 11000;
+        this.pendingHookPhase = null;
+        this.lastHookPhaseAt = 0;
+        return;
+      }
+      this.pendingReward = null;
       this.poseScheduler?.shouldSwitch('done', now, { immediate: true });
       this.poseScheduler?.reset();
       this.lastWorkStatus = 'done';
@@ -1003,13 +1078,15 @@
 
     triggerResetHype(refilled) {
       if (!this.pet.balanceEnabled || this.sleeping || this.dragging || this.destroyed) return;
-      this.cancelRoam(false);
       sfxPlayer.play('resetHype');
       const cx = this.x + this.spriteW / 2;
       const cy = this.y + this.spriteH * 0.25;
       spawnParticles(cx, cy, 8, ['🎉', '✨', '⚡', '♥'], ['#fbbf24', '#34d399', '#60a5fa', '#f472b6']);
-      const aid = this.pack?.byId?.['开心跃动']?.id || this.pack?.pools?.work?.done || pick(this.pack?.pools?.clicks);
-      if (aid) void this.playAnim(aid, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
+      if (!(!this.animLoop && this.isMidAnimation())) {
+        this.cancelRoam(false);
+        const aid = this.pack?.byId?.['开心跃动']?.id || this.pack?.pools?.work?.done || pick(this.pack?.pools?.clicks);
+        if (aid) void this.playAnim(aid, { loop: false, mode: 'click', onComplete: () => this.returnToIdle() });
+      }
       const first = Array.isArray(refilled) && refilled[0] ? `${refilled[0].label} (${refilled[0].remainingPct}%) ` : '';
       this.showBubble(`${first}${pickQuote('resetHype', RESET_HYPE_LINES)}`, { title: '🎉 额度回满啦', kind: 'normal', durationMs: 8000 });
     }
@@ -1139,6 +1216,7 @@
           : -1;
         this.frameIndex = startFrame;
         this.frameAccumMs = 0;
+        this.idleLoopJustWrapped = false;
         this.lastDrawFrame = -1;
         this.animLoop = Boolean(opts.loop);
         this.animEndFrame = this.animLoop ? -1 : rawEndFrame;
@@ -1277,6 +1355,18 @@
         const sl = this.pack?.pools?.sleep;
         if (sl && sl.loop) return this.playAnim(sl.loop, { loop: true, mode: 'sleep-loop', loopRange: sl.loopRange });
         return false;
+      }
+      if (this.pet.workStatusEnabled && this.pendingReward) {
+        const pr = this.pendingReward;
+        this.pendingReward = null;
+        this.triggerTurnReward(pr.reward, pr.toolCount, pr.durationMs, pr.tokenDelta, true);
+        return true;
+      }
+      if (this.pet.workStatusEnabled && this.pendingHookPhase) {
+        const nextPhase = this.pendingHookPhase;
+        this.pendingHookPhase = null;
+        this.playHookWorkAnim(nextPhase, Date.now());
+        return true;
       }
       const activeWork = this.pet.workStatusEnabled && telemetry?.workStatus;
       if (activeWork === 'waiting' || activeWork === 'thinking' || activeWork === 'working') {
@@ -1516,6 +1606,12 @@
         }
         return ok;
       } else if (st === 'done') {
+        if (!this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode) && this.isMidAnimation()) {
+          if (!this.pendingReward) {
+            this.pendingReward = { reward: 'done', toolCount: 0, durationMs: 0, tokenDelta: 0 };
+          }
+          return false;
+        }
         this.cancelRoam(false);
         const ok = wm.done
           ? await this.playAnim(wm.done, { loop: false, mode: 'work', onComplete: () => void this.returnToIdle() })
@@ -1527,6 +1623,11 @@
         }
         return ok;
       } else if (st === 'idle' && this.mode === 'work') {
+        if (!this.loadingAnim && !this.animLoop && this.isMidAnimation()) {
+          this.pendingHookPhase = null;
+          this.lastHookPhaseAt = 0;
+          return false;
+        }
         return this.returnToIdle();
       }
       return false;
@@ -1539,6 +1640,10 @@
       const st = tel.workStatus || 'idle';
       if (!force && st === 'done' && now < this.turnRewardUntil) {
         this.lastWorkStatus = 'done';
+        return Promise.resolve(false);
+      }
+      if (!force && (st === 'thinking' || st === 'working') && !this.animLoop && ['work', 'move', 'manual', 'click', 'casual', 'whisper', 'balance'].includes(this.mode) && this.isMidAnimation()) {
+        this.lastWorkStatus = st;
         return Promise.resolve(false);
       }
       if (!force && (st === 'thinking' || st === 'working') && this.mode === 'work' && now - this.lastHookPhaseAt < 15000) {
@@ -1697,9 +1802,8 @@
               this.x = this.roamTargetX;
               this.roaming = false;
               this.syncTransform();
-              // Return to idle immediately if loop-style move OR if too many move frames remain before stop-phase
-              const endF = this.getMoveEndFrame(this.currentAnim);
-              if (endF < 0 || endF - this.frameIndex > 18) {
+              // Let non-loop move animation finish naturally via onComplete instead of hard-cutting mid-clip
+              if (this.animLoop) {
                 void this.returnToIdle();
               }
             } else {
@@ -1720,8 +1824,14 @@
           }
         } else if (this.mode === 'idle') {
           const liveWork = this.pet.workStatusEnabled && telemetry?.workStatus;
+          const canScheduleIdle = !this.isMidAnimation() || this.idleLoopJustWrapped;
+          if (this.idleLoopJustWrapped) this.idleLoopJustWrapped = false;
           if (liveWork === 'waiting' || liveWork === 'thinking' || liveWork === 'working') {
-            this.handleWorkStatus(telemetry, true);
+            if (this.lastWorkStatus !== liveWork) {
+              this.handleWorkStatus(telemetry, true);
+            }
+          } else if (!canScheduleIdle) {
+            // Wait until the current long idle animation wraps a full loop before triggering roam/whisper/casual
           } else if (this.pet.balanceEnabled && wall >= this.nextBalanceAt && telemetry?.quota) {
             this.nextBalanceAt = wall + ((config?.timing?.balanceSec || 900) * 1000);
             this.showBalanceFeedback(telemetry.quota);
@@ -1744,36 +1854,33 @@
               }
             }
           }
-        } else if (this.mode === 'work' && this.poseScheduler && this.lastWorkStatus !== 'waiting' && wall >= this.turnRewardUntil) {
-          const rot = this.poseScheduler.tickPending(wall);
-          if (rot.allow) {
-            const aid = this.pickPhaseAnim(rot.phase);
-            if (aid) {
-              this.poseScheduler.markPlayed(aid, wall);
-              void this.playAnim(aid, { loop: true, mode: 'work' });
-            }
-          }
         }
       }
 
       // 4. Dirty-checked 12fps Canvas draw
       if (this.currentAnim && this.currentImg) {
         const anim = this.currentAnim;
+        const fc = Math.max(1, Number(anim.frameCount) || 1);
         const frameDur = 1000 / (anim.fps || 12);
         this.frameAccumMs += dtMs;
-        const stopFrame = !this.animLoop && this.animEndFrame >= 0
-          ? Math.min(anim.frameCount - 1, this.animEndFrame)
-          : anim.frameCount - 1;
+        const stopFrame = Math.max(
+          0,
+          !this.animLoop && this.animEndFrame >= 0
+            ? Math.min(fc - 1, this.animEndFrame)
+            : fc - 1
+        );
         while (this.frameAccumMs >= frameDur) {
           this.frameAccumMs -= frameDur;
           this.frameIndex += 1;
           if (this.animLoop && this.animLoopRange) {
             if (this.frameIndex > this.animLoopRange[1]) {
               this.frameIndex = this.animLoopRange[0];
+              if (this.mode === 'idle') this.idleLoopJustWrapped = true;
             }
           } else if (this.animLoop) {
-            if (this.frameIndex >= anim.frameCount) {
+            if (this.frameIndex >= fc) {
               this.frameIndex = 0;
+              if (this.mode === 'idle') this.idleLoopJustWrapped = true;
             }
           } else if (this.frameIndex > stopFrame) {
             this.frameIndex = stopFrame;
@@ -2013,6 +2120,9 @@
         spawnParticles(e.clientX, e.clientY, 4);
         if (isWorking) {
           a.showBubble(pickQuote('busyPoke', BUSY_POKE_LINES), { title: `⚡ ${a.pet.name}`, kind: 'work', durationMs: 3200 });
+          if (!a.animLoop && !a.onAnimComplete && a.currentAnim && a.frameIndex >= Math.max(0, (a.currentAnim.frameCount || 1) - 1)) {
+            void a.returnToIdle();
+          }
         } else {
           const clickId = pick(a.pack?.pools?.clicks);
           if (clickId) void a.playAnim(clickId, { loop: false, mode: 'click', onComplete: () => a.returnToIdle() });
@@ -2096,8 +2206,8 @@
   window.addEventListener('keydown', onKeyDown);
   document.addEventListener('visibilitychange', onVisChange);
 
-  // ---- Main Loop (adaptive: 60fps during motion, ~13fps when all actors are idle) ----
-  const IDLE_TICK_MS = 75;
+  // ---- Main Loop (adaptive: 60fps during motion, ~25fps when all actors are idle to align cleanly with 12fps sprites) ----
+  const IDLE_TICK_MS = 40;
   function stopLoop() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
   }

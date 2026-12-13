@@ -1,7 +1,7 @@
 (function () {
   window.__AGY_PET_MODS__ = window.__AGY_PET_MODS__ || {};
 
-  const MIN_POSE_DWELL_MS = 2800;
+  const MIN_POSE_DWELL_MS = 6500;
   const WORK_TO_IDLE_HOLD_MS = 2200;
   const WORK_PHASES = new Set(['thinking', 'coding', 'wrench', 'reading', 'searching', 'sweat', 'working']);
   const IMMEDIATE_STATES = new Set(['error', 'done', 'proud', 'spin', 'eat_tokens', 'reset_hype', 'waiting', 'pout']);
@@ -15,7 +15,7 @@
     let pendingPhase = null;
 
     function nextRotateDelay() {
-      return Math.random() < 0.65 ? 5000 + Math.round(Math.random() * 1800) : 8500 + Math.round(Math.random() * 1800);
+      return Math.random() < 0.65 ? 9000 + Math.round(Math.random() * 2500) : 12000 + Math.round(Math.random() * 2500);
     }
 
     function isWorkPhase(phase) {
@@ -84,6 +84,15 @@
       if (now) shownAt = now;
     }
 
+    function commitPhase(phase, animId, now) {
+      pendingPhase = null;
+      idleHoldSince = 0;
+      currentPhase = phase || 'thinking';
+      currentAnimId = animId || '';
+      shownAt = now || Date.now();
+      rotateAt = isWorkPhase(currentPhase) ? shownAt + nextRotateDelay() : 0;
+    }
+
     function tickPending(now) {
       if (pendingPhase && now - shownAt >= MIN_POSE_DWELL_MS) {
         const next = pendingPhase;
@@ -114,6 +123,7 @@
       isWorkPhase,
       shouldSwitch,
       markPlayed,
+      commitPhase,
       tickPending,
       reset,
       getState: () => ({ currentPhase, currentAnimId, pendingPhase })
