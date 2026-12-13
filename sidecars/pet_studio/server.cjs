@@ -18,7 +18,7 @@ const { readConversationRealModel } = require('./lib/antigravity-model.cjs');
 const { HookTurnTracker } = require('./lib/hook-state.cjs');
 const { CustomQuotesStore } = require('./lib/custom-quotes.cjs');
 const {
-  FALLBACK_CATALOG, getPackDefaultName, getPackCatalogLabel,
+  ALLOWED_PACK_IDS, FALLBACK_CATALOG, getPackDefaultName, getPackCatalogLabel,
   httpGetBuffer, resolveSafeCachePath, createAboutmeFetcher
 } = require('./lib/aboutme-assets.cjs');
 const {
@@ -54,9 +54,7 @@ const RUNTIME_PTR_PATH = path.join(PLUGIN_ROOT, 'runtime_server.json');
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,48}$/;
 // Upstream sprites with unrecoverable baked opaque chroma-key halos
-const PACK_EXCLUDED_ANIMS = {
-  gpt: new Set(['中秋赏月吃月饼'])
-};
+const PACK_EXCLUDED_ANIMS = {};
 const fetchAboutmeAsset = createAboutmeFetcher(CACHE_DIR, writeBufferAtomic);
 
 function isSelfOrigin(origin, port) {
@@ -124,6 +122,11 @@ class AgyDshPetServer {
     this.config = normalizeConfig(readJsonSafe(CONFIG_PATH));
     let migrated = false;
     for (const pet of this.config.pets) {
+      if (pet && !ALLOWED_PACK_IDS.has(pet.pack)) {
+        pet.pack = 'gemini';
+        pet.name = '墨璃';
+        migrated = true;
+      }
       if (pet && typeof pet.name === 'string' && /动作包\s*$/.test(pet.name)) {
         const nextName = getPackDefaultName(pet.pack, pet.name);
         if (nextName && nextName !== pet.name) {
@@ -230,7 +233,7 @@ class AgyDshPetServer {
             count: Number(it.actionCount || it.count || 0),
             avatar: it.avatar ? String(it.avatar) : 'avatar.webp'
           };
-        }).filter((x) => SAFE_ID_RE.test(x.id));
+        }).filter((x) => SAFE_ID_RE.test(x.id) && ALLOWED_PACK_IDS.has(x.id));
         if (items.length > 0) {
           this.catalogCache = { ts: Date.now(), items };
           return items;
@@ -242,8 +245,8 @@ class AgyDshPetServer {
 
   async getPackActions(packId) {
     const clean = String(packId || 'gemini').trim();
-    if (!SAFE_ID_RE.test(clean)) {
-      throw new Error('Invalid pack id');
+    if (!SAFE_ID_RE.test(clean) || !ALLOWED_PACK_IDS.has(clean)) {
+      throw new Error('Invalid or unsupported pack id');
     }
     if (this.packCache.has(clean)) {
       return this.packCache.get(clean);
@@ -855,7 +858,7 @@ class AgyDshPetServer {
     return {
       ok: true,
       pluginId: PLUGIN_ID,
-      version: '1.3.2',
+      version: '1.3.3',
       port: this.port,
       desktop: {
         mode: 'embedded',
@@ -1027,6 +1030,9 @@ class AgyDshPetServer {
       if (!SAFE_ID_RE.test(packId)) {
         return this.replyJson(req, res, 400, { error: 'Invalid pack id' });
       }
+      if (!ALLOWED_PACK_IDS.has(packId)) {
+        return this.replyJson(req, res, 400, { ok: false, error: 'Unsupported pack id' });
+      }
       const data = await this.getPackActions(packId);
       return this.replyJson(req, res, 200, { ok: true, pack: data });
     }
@@ -1034,6 +1040,7 @@ class AgyDshPetServer {
     if (p === '/api/pack-cache' && method === 'GET') {
       const packId = String(urlObj.searchParams.get('pack') || this.config.pets?.[0]?.pack || 'gemini').trim();
       if (!SAFE_ID_RE.test(packId)) return this.replyJson(req, res, 400, { error: 'Invalid pack id' });
+      if (!ALLOWED_PACK_IDS.has(packId)) return this.replyJson(req, res, 400, { ok: false, error: 'Unsupported pack id' });
       return this.replyJson(req, res, 200, await this.getPackCacheStatus(packId));
     }
 
@@ -1043,6 +1050,7 @@ class AgyDshPetServer {
         const body = await readRequestBody(req);
         const packId = String(body.pack || this.config.pets?.[0]?.pack || 'gemini').trim();
         if (!SAFE_ID_RE.test(packId)) return this.replyJson(req, res, 400, { error: 'Invalid pack id' });
+        if (!ALLOWED_PACK_IDS.has(packId)) return this.replyJson(req, res, 400, { ok: false, error: 'Unsupported pack id' });
         if (action === 'start') return this.replyJson(req, res, 200, await this.startPackPreCache(packId));
         if (action === 'clear') return this.replyJson(req, res, 200, await this.clearPackCache(packId));
         const job = this.packCacheJobs.get(packId);
@@ -1066,6 +1074,9 @@ class AgyDshPetServer {
       const subParts = decodedSegs.slice(1);
       if (!SAFE_ID_RE.test(packId) || subParts.length === 0 || subParts.length > 3) {
         return this.replyJson(req, res, 400, { error: 'Invalid asset path' });
+      }
+      if (!ALLOWED_PACK_IDS.has(packId)) {
+        return this.replyJson(req, res, 400, { ok: false, error: 'Unsupported pack id' });
       }
       for (const seg of subParts) {
         if (!seg || seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\') || seg.includes('\0')) {
@@ -1139,6 +1150,9 @@ class AgyDshPetServer {
         return this.replyJson(req, res, 400, { error: '最多同时养 6 只桌宠' });
       }
       const pack = String(body.pack || 'gemini').replace(/[^a-zA-Z0-9_-]/g, '') || 'gemini';
+      if (!ALLOWED_PACK_IDS.has(pack)) {
+        return this.replyJson(req, res, 400, { ok: false, error: 'Unsupported pack id' });
+      }
       const catalog = await this.getCatalog();
       if (this.config.pets.length >= 6) {
         return this.replyJson(req, res, 400, { error: '最多同时养 6 只桌宠' });
@@ -1164,6 +1178,9 @@ class AgyDshPetServer {
       const id = String(body.id || '');
       const idx = this.config.pets.findIndex((x) => x.id === id);
       if (idx === -1) return this.replyJson(req, res, 404, { error: 'Pet not found' });
+      if (body.pack !== undefined && !ALLOWED_PACK_IDS.has(String(body.pack).trim())) {
+        return this.replyJson(req, res, 400, { ok: false, error: 'Unsupported pack id' });
+      }
       this.config.pets[idx] = normalizePet({ ...this.config.pets[idx], ...body, id }, idx);
       this.saveConfig();
       return this.replyJson(req, res, 200, { ok: true, pet: this.config.pets[idx], config: this.config });

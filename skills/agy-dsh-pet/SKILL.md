@@ -1,6 +1,6 @@
 ---
 name: agy-dsh-pet
-description: 打开并控制 AGY 灵动桌宠（零托盘内置于 Antigravity 窗口，原生直连 aboutme-pets 9 位模型娘 1040 动作）：挂载/隐藏桌宠、热切换角色、点播动作、立刻漫步、缩边偷看、说话或睡觉、查询天气与模型额度。
+description: 打开并控制 AGY 灵动桌宠（零托盘内置于 Antigravity 窗口，原生直连 aboutme-pets 5 位精选模型娘 640 动作）：挂载/隐藏桌宠、热切换角色、点播动作、立刻漫步、缩边偷看、说话或睡觉、查询天气与模型额度。
 ---
 
 # AGY 灵动桌宠 (`agy-dsh-pet`)
@@ -25,4 +25,4 @@ description: 打开并控制 AGY 灵动桌宠（零托盘内置于 Antigravity �
 - `POST /api/say` — 让桌宠头顶冒泡说话：`{"text": "写完代码记得喝水！"}`
 - `POST /api/sleep` / `POST /api/wake` — 让桌宠进入三段式睡觉或叫醒
 - `POST /api/command` — 支持动作：`whisper`（碎碎念）、`roam-now`（立刻走两步）、`toggle-peek`（缩边偷看/出来活动）、`reset-pos`（回到初始位置）、`check-balance`（查额度并播余额档位动画）、`check-weather`（查实时天气）
-- `POST /api/pets/add` / `POST /api/pets/update` — 领养或热切换角色：`{"pack": "claude"}`（支持 `gemini`, `dsh1`, `dsh`, `claude`, `gpt`, `qwen`, `glm`, `grok`, `kimi`）
+- `POST /api/pets/add` / `POST /api/pets/update` — 领养或热切换角色：`{"pack": "claude"}`（支持 `gemini`, `dsh1`, `dsh`, `claude`, `qwen`）

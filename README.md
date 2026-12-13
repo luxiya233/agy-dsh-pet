@@ -1,6 +1,6 @@
-# AGY 灵动桌宠 (`agy-dsh-pet`) v1.3.2
+# AGY 灵动桌宠 (`agy-dsh-pet`) v1.3.3
 
-面向 Google Antigravity 的**零侵入内置桌面宠物插件**（致敬 [`PC2005-cloud/dsh-pet`](https://github.com/PC2005-cloud/dsh-pet)，原生直连 [`hunmer/aboutme-pets`](https://github.com/hunmer/aboutme-pets) 9 位 Q 版模型娘 1040 个动画）。零第三方 npm 依赖，全包仅 ~380 KB。
+面向 Google Antigravity 的**零侵入内置桌面宠物插件**（致敬 [`PC2005-cloud/dsh-pet`](https://github.com/PC2005-cloud/dsh-pet)，原生直连 [`hunmer/aboutme-pets`](https://github.com/hunmer/aboutme-pets) 5 位精选 Q 版模型娘 640 个动画）。零第三方 npm 依赖，全包仅 ~380 KB。
 
 ## 核心特性
 
@@ -13,8 +13,8 @@
 - **真实后端模型路由透视**：显示实际命中的后端路由型号与内部枚举编号，直观识别灰度或路由切换。
 - **轻量化防干扰交互**：点击胶囊在简略/详情视图间切换；空白新会话页自动清空防串台，自适应避让右侧按钮防重叠。
 
-### 原生直连 9 位模型娘 1040 动作
-- **9 位角色全收录**：内置 `gemini`、`dsh1`、`dsh`、`claude`、`gpt`、`qwen`、`glm`、`grok`、`kimi`。
+### 原生直连 5 位精选模型娘 640 动作
+- **5 位干净高质感角色收录**：内置 `gemini`（墨璃）、`qwen`（Qwen）、`claude`（Claude）、`dsh1`（蓝毛女仆·新）、`dsh`（蓝毛女仆）。
 - **实时去绿边与一键预缓存**：12fps Canvas 渲染透明 WebP 精灵图，内置半透明边缘绿幕去溢色（Despill）；支持 jsDelivr / GitHub Raw 双源回退、30 天本地缓存，以及控制台一键预缓存当前角色（4 并发断点续传、随时取消或清空）。
 - **零闪烁热切换、专属人设与多宠同屏**：支持右键菜单或控制台零闪烁热切换角色、卡片内联改名与按角色分流的专属台词自称，支持多宠同屏活动与弹性互撞。
 
@@ -38,7 +38,7 @@
 
 ```text
 agy-dsh-pet/
-├── plugin.json                       # 插件清单与元信息 (v1.3.2)
+├── plugin.json                       # 插件清单与元信息 (v1.3.3)
 ├── hooks.json                        # 跨平台便携 Hooks 配置
 ├── scripts/
 │   └── hook-bridge.cjs               # Hooks 事件桥接脚本

@@ -12,36 +12,6 @@
       master: '铲屎官',
       petHead: '呼噜噜…手感不错嘛铲屎官~',
       online: (name) => `哼，本猫 ${name} 上线监督啦！`
-    },
-    gpt: {
-      self: '本龙',
-      snack: '小零食',
-      hit: '一尾巴',
-      slap: '一龙尾',
-      rubShy: '够、够啦！再摸下去本龙的龙角都要发烫啦！',
-      master: '搭档',
-      petHead: '哼…摸头手感还凑合啦，搭档~',
-      online: (name) => `哼，本龙 ${name} 展开龙翼上线监工啦！`
-    },
-    glm: {
-      self: '本狐',
-      snack: '油豆腐',
-      hit: '一爪子',
-      slap: '一爪',
-      rubShy: '够、够啦！再摸下去本狐的尾巴毛都要炸开了！',
-      master: '铲屎官',
-      petHead: '呼噜噜…手感不错嘛铲屎官~',
-      online: (name) => `哼，本狐 ${name} 上线监督啦！`
-    },
-    grok: {
-      self: '本魔女',
-      snack: '魔法糖果',
-      hit: '一魔杖',
-      slap: '一法杖',
-      rubShy: '够、够啦！再乱摸小心本魔女给你施定身咒！',
-      master: '搭档',
-      petHead: '唔…看在你这么诚心的份上，准你摸两下~',
-      online: (name) => `哼，${name} 骑着扫帚上线监督啦！`
     }
   };
   const DEFAULT_PERSONA = {

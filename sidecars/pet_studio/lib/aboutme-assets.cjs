@@ -10,15 +10,15 @@ const CDN_BASES = [
   'https://raw.githubusercontent.com/hunmer/aboutme-pets/main/'
 ];
 
+const ALLOWED_PACK_IDS = new Set(['gemini', 'dsh1', 'dsh', 'claude', 'qwen']);
+
 const PACK_DEFAULT_NAMES = {
-  gemini: '墨璃', gpt: '白龙娘', claude: 'Claude',
-  qwen: 'Qwen', glm: '蓝狐娘', grok: '小魔女',
-  kimi: '星芒女仆', dsh: '蓝毛女仆', dsh1: '蓝毛女仆·新'
+  gemini: '墨璃', dsh1: '蓝毛女仆·新', dsh: '蓝毛女仆',
+  claude: 'Claude', qwen: 'Qwen'
 };
 const PACK_CATALOG_LABELS = {
-  gemini: '墨璃（Gemini 猫耳娘）', gpt: '白龙娘（GPT）', claude: 'Claude',
-  qwen: 'Qwen', glm: '蓝狐娘（GLM）', grok: '小魔女（Grok）',
-  kimi: '星芒女仆（Kimi）', dsh: '蓝毛女仆', dsh1: '蓝毛女仆·新'
+  gemini: '墨璃（Gemini 猫耳娘）', dsh1: '蓝毛女仆·新', dsh: '蓝毛女仆',
+  claude: 'Claude', qwen: 'Qwen'
 };
 
 function stripPackSuffix(name, fallback = '') {
@@ -36,11 +36,7 @@ const FALLBACK_CATALOG = [
   { id: 'dsh1', name: PACK_CATALOG_LABELS.dsh1, petName: PACK_DEFAULT_NAMES.dsh1, count: 167, hasAudio: true },
   { id: 'dsh', name: PACK_CATALOG_LABELS.dsh, petName: PACK_DEFAULT_NAMES.dsh, count: 101, hasAudio: false },
   { id: 'claude', name: PACK_CATALOG_LABELS.claude, petName: PACK_DEFAULT_NAMES.claude, count: 166, hasAudio: true },
-  { id: 'gpt', name: PACK_CATALOG_LABELS.gpt, petName: PACK_DEFAULT_NAMES.gpt, count: 91, hasAudio: false },
-  { id: 'qwen', name: PACK_CATALOG_LABELS.qwen, petName: PACK_DEFAULT_NAMES.qwen, count: 106, hasAudio: true },
-  { id: 'glm', name: PACK_CATALOG_LABELS.glm, petName: PACK_DEFAULT_NAMES.glm, count: 97, hasAudio: true },
-  { id: 'grok', name: PACK_CATALOG_LABELS.grok, petName: PACK_DEFAULT_NAMES.grok, count: 106, hasAudio: true },
-  { id: 'kimi', name: PACK_CATALOG_LABELS.kimi, petName: PACK_DEFAULT_NAMES.kimi, count: 105, hasAudio: true }
+  { id: 'qwen', name: PACK_CATALOG_LABELS.qwen, petName: PACK_DEFAULT_NAMES.qwen, count: 106, hasAudio: true }
 ];
 
 function httpGetBuffer(url, timeoutMs = 15000, redirects = 0, maxBytes = 25 * 1024 * 1024) {
@@ -184,6 +180,7 @@ function createAboutmeFetcher(cacheDir, writeBufferAtomic) {
 
 module.exports = {
   CDN_BASES,
+  ALLOWED_PACK_IDS,
   PACK_DEFAULT_NAMES,
   PACK_CATALOG_LABELS,
   FALLBACK_CATALOG,
